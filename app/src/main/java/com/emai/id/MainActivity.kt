@@ -2143,7 +2143,9 @@ fun AccountPickDialog(
         onDismissRequest = onDismiss, containerColor = Cell,
         title = { Text(title, color = Txt, fontSize = 16.sp) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.heightIn(max = 420.dp)
+                .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (accounts.isEmpty())
                     Text("Tidak ada akun", color = Muted, fontSize = 13.sp)
                 accounts.forEach { (id, name, email) ->
