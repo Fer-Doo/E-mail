@@ -7,17 +7,25 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -47,6 +55,31 @@ import androidx.webkit.WebViewFeature
  * cookie jadi global — itu ditampilkan apa adanya di layar, bukan
  * diklaim terpisah.
  */
+// Warna header persis YouAi ui/WebViewScreen.kt (Bos 2026-12-30:
+// samain UI WebView EmAil kayak YouAi, ambil dari kode aslinya).
+private val WebHeaderBg = Color(0xFF1E2126)
+private val WebHeaderSurface = Color(0xFF26292E)
+private val WebHeaderBorder = Color(0xFF2E3238)
+private val WebHeaderText = Color(0xFFF7F7F5)
+private val WebHeaderMuted = Color(0xFF8A948D)
+private val WebHeaderMenu = Color(0xFF141816)
+
+@Composable
+private fun WebAccountAvatar(name: String, size: androidx.compose.ui.unit.Dp) {
+    val palette = listOf(
+        Color(0xFF3E7C74), Color(0xFFB8862B), Color(0xFF5B6ABF),
+        Color(0xFF8A4B7A), Color(0xFF4B7A3E))
+    val bg = palette[(name.hashCode() and Int.MAX_VALUE) % palette.size]
+    val initials = name.filter { it.isLetterOrDigit() }.take(2).uppercase()
+        .ifEmpty { "?" }
+    Box(Modifier.size(size).clip(CircleShape).background(bg),
+        contentAlignment = Alignment.Center) {
+        Text(initials, color = Color.White,
+            fontSize = if (size >= 32.dp) 12.sp else 10.sp,
+            fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
 private fun webPrefs(ctx: Context) =
     ctx.getSharedPreferences("emai_web", Context.MODE_PRIVATE)
 
@@ -92,81 +125,170 @@ fun WebScreen(
         if (w != null && w.canGoBack()) w.goBack() else onBack()
     }
 
+    var switcherMenuExpanded by remember(active?.id) { mutableStateOf(false) }
+    var overflowMenuExpanded by remember(active?.id) { mutableStateOf(false) }
+    var showAddress by remember(active?.id) { mutableStateOf(false) }
+
     Column(Modifier.fillMaxSize()) {
+        // Header persis YouAi: bar gelap #1E2126, home bulat | pill akun
+        // (avatar, nama, chevron dropdown) | cari, refresh, menu titik-tiga.
         Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            Modifier.fillMaxWidth().background(WebHeaderBg)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Kembali", tint = Txt,
-                modifier = Modifier.size(22.dp).clickable { onBack() })
-            Column(Modifier.weight(1f)) {
-                Text("Web", color = Txt, fontSize = 19.sp,
-                    fontWeight = FontWeight.SemiBold)
-                Text(
-                    active?.let { "${it.name} • ${it.email}" } ?: "Belum ada akun",
-                    color = Muted, fontSize = 12.sp, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis)
-            }
-            Icon(Icons.Filled.Refresh, "Muat ulang", tint = accent,
-                modifier = Modifier.size(22.dp).clickable { webView?.reload() })
-        }
-        // Pilih akun: baris pil bisa scroll, akun aktif ditandai.
-        // Bukan dropdown, bukan list di beranda.
-        if (accounts.isNotEmpty()) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                onClick = onBack, shape = CircleShape,
+                color = WebHeaderSurface,
+                border = BorderStroke(1.dp, WebHeaderBorder),
+                modifier = Modifier.size(44.dp)
             ) {
-                accounts.forEach { acc ->
-                    val isActive = acc.id == active?.id
-                    Box(
-                        Modifier.clip(RoundedCornerShape(14.dp))
-                            .background(if (isActive) accent else Panel)
-                            .clickable { if (!isActive) onPickAccount(acc) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.Home, "Kembali",
+                        tint = WebHeaderText, modifier = Modifier.size(22.dp))
+                }
+            }
+            Spacer(Modifier.width(8.dp))
+            Box {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = WebHeaderSurface,
+                    border = BorderStroke(1.dp, WebHeaderBorder),
+                    modifier = Modifier.clickable { switcherMenuExpanded = true }
+                ) {
+                    Row(
+                        Modifier.height(44.dp).padding(start = 6.dp, end = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            if (isActive) "${acc.name} (Aktif)" else acc.name,
-                            color = if (isActive) Bg else Txt,
-                            fontSize = 13.sp,
-                            fontWeight = if (isActive) FontWeight.Bold
-                            else FontWeight.Normal,
-                            maxLines = 1)
+                        WebAccountAvatar(active?.name ?: "?", 32.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Text(active?.name ?: "Belum ada akun",
+                            color = WebHeaderText, fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 140.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Icon(Icons.Filled.KeyboardArrowDown, "Pindah akun",
+                            tint = WebHeaderMuted, modifier = Modifier.size(20.dp))
+                    }
+                }
+                DropdownMenu(
+                    expanded = switcherMenuExpanded,
+                    onDismissRequest = { switcherMenuExpanded = false },
+                    containerColor = WebHeaderMenu,
+                    modifier = Modifier.border(1.dp, WebHeaderBorder,
+                        RoundedCornerShape(16.dp))
+                ) {
+                    accounts.forEach { acc ->
+                        val isCurrent = acc.id == active?.id
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (isCurrent) "${acc.name} (Aktif)"
+                                    else acc.name,
+                                    color = if (isCurrent) accent
+                                    else WebHeaderText)
+                            },
+                            leadingIcon = { WebAccountAvatar(acc.name, 28.dp) },
+                            onClick = {
+                                switcherMenuExpanded = false
+                                if (!isCurrent) onPickAccount(acc)
+                            })
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.weight(1f))
+            IconButton(onClick = { showAddress = !showAddress },
+                modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Filled.Search, "Cari / alamat web",
+                    tint = accent, modifier = Modifier.size(24.dp))
+            }
+            IconButton(onClick = { webView?.reload() },
+                modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Filled.Refresh, "Muat ulang halaman",
+                    tint = WebHeaderText, modifier = Modifier.size(24.dp))
+            }
+            Box {
+                IconButton(onClick = { overflowMenuExpanded = true },
+                    modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Filled.MoreVert, "Menu akun",
+                        tint = WebHeaderText, modifier = Modifier.size(24.dp))
+                }
+                DropdownMenu(
+                    expanded = overflowMenuExpanded,
+                    onDismissRequest = { overflowMenuExpanded = false },
+                    containerColor = WebHeaderMenu,
+                    modifier = Modifier.border(1.dp, WebHeaderBorder,
+                        RoundedCornerShape(16.dp))
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Pindah akun cepat", color = WebHeaderText) },
+                        onClick = {
+                            overflowMenuExpanded = false
+                            switcherMenuExpanded = true
+                        })
+                    DropdownMenuItem(
+                        text = { Text("Buka di browser", color = WebHeaderText) },
+                        onClick = {
+                            overflowMenuExpanded = false
+                            webView?.url?.takeIf { it.isNotBlank() }?.let { url ->
+                                runCatching {
+                                    ctx.startActivity(Intent(
+                                        Intent.ACTION_VIEW, Uri.parse(url)))
+                                }
+                            }
+                        })
+                    DropdownMenuItem(
+                        text = { Text("Salin URL", color = WebHeaderText) },
+                        onClick = {
+                            overflowMenuExpanded = false
+                            webView?.url?.takeIf { it.isNotBlank() }?.let { url ->
+                                val cm = ctx.getSystemService(
+                                    Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                cm?.setPrimaryClip(
+                                    ClipData.newPlainText("URL", url))
+                            }
+                        })
+                    DropdownMenuItem(
+                        text = { Text("Kembali", color = WebHeaderText) },
+                        onClick = {
+                            overflowMenuExpanded = false
+                            onBack()
+                        })
+                }
+            }
         }
         if (!multiProfile) {
             Text(
                 "WebView HP ini tidak mendukung profil terpisah, " +
                     "sesi web antar akun bisa tercampur.",
                 color = Color(0xFFFF8A80), fontSize = 12.sp,
-                modifier = Modifier.padding(horizontal = 16.dp))
-            Spacer(Modifier.height(8.dp))
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
         }
-        OutlinedTextField(
-            address, { address = it },
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            placeholder = { Text("Alamat web") }, singleLine = true,
-            shape = FieldShape, colors = fieldColors(),
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-            keyboardActions = KeyboardActions(onGo = {
-                val url = normalizeUrl(address)
-                address = url
-                webView?.loadUrl(url)
-            }))
+        // Kolom alamat muncul dari ikon cari, kayak header YouAi yang
+        // tidak punya kolom alamat tetap.
+        if (showAddress) {
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                address, { address = it },
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                placeholder = { Text("Alamat web") }, singleLine = true,
+                shape = FieldShape, colors = fieldColors(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                keyboardActions = KeyboardActions(onGo = {
+                    val url = normalizeUrl(address)
+                    address = url
+                    showAddress = false
+                    webView?.loadUrl(url)
+                }))
+        }
         if (progress in 1..99) {
-            Spacer(Modifier.height(6.dp))
             LinearProgressIndicator(
                 progress = { progress / 100f },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                color = accent, trackColor = Panel)
+                modifier = Modifier.fillMaxWidth().height(2.dp),
+                color = accent, trackColor = WebHeaderBg)
         }
-        Spacer(Modifier.height(10.dp))
         if (active == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text("Tambah akun dulu buat buka Web", color = Muted)
