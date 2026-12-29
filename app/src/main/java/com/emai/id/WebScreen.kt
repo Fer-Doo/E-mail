@@ -191,6 +191,10 @@ fun WebScreen(
                                 CookieManager.getInstance()
                                     .setAcceptThirdPartyCookies(this, true)
                             }
+                            // Buang penanda "; wv" biar login Google di
+                            // WebView tidak langsung ditolak.
+                            settings.userAgentString =
+                                settings.userAgentString.replace("; wv", "")
                             settings.javaScriptEnabled = true
                             settings.domStorageEnabled = true
                             settings.loadWithOverviewMode = true
@@ -221,6 +225,13 @@ fun WebScreen(
                         }
                     },
                     onRelease = { w ->
+                        // Sesi Google akun ini disimpan sebelum pindah/
+                        // tutup, biar balik ke akun ini tidak login ulang.
+                        saveUrl(ctx, active.id, w.url ?: lastUrl(ctx, active.id))
+                        if (multiProfile) runCatching {
+                            ProfileStore.getInstance().getProfile(active.id)
+                                ?.cookieManager?.flush()
+                        } else CookieManager.getInstance().flush()
                         if (webView == w) webView = null
                         w.stopLoading()
                         w.destroy()
