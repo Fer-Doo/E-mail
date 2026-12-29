@@ -31,7 +31,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -807,46 +806,6 @@ fun EmAiApp(activity: MainActivity) {
                                     onClick = { menuOpen = false; settingsOpen = true })
                             }
                         }
-                    }
-                    // List akun di beranda (bukan dropdown): bisa di-scroll
-                    // menyamping, ketuk langsung pindah akun aktif. Sesi
-                    // IMAP/OAuth tersimpan per akun, jadi ikut pindah dan
-                    // tidak tembus ke akun lain.
-                    if (accounts.isNotEmpty()) {
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                                .padding(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            accounts.forEach { acc ->
-                                val on = acc.id == active?.id
-                                Column(
-                                    Modifier.clip(FieldShape)
-                                        .background(if (on) accent else Panel)
-                                        .clickable {
-                                            activeId = acc.id
-                                            Store.setActiveId(ctx, acc.id)
-                                            folder = "Inbox"; selMode = false
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp)
-                                ) {
-                                    Text(
-                                        if (on) "${acc.name} (Aktif)" else acc.name,
-                                        color = if (on) Bg else Txt,
-                                        fontSize = 13.sp, lineHeight = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis)
-                                    Text(acc.email,
-                                        color = if (on) Bg else Muted,
-                                        fontSize = 11.sp, lineHeight = 13.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                        Spacer(Modifier.height(8.dp))
                     }
                     if (searchOpen) {
                         OutlinedTextField(
