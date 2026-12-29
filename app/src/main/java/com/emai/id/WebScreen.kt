@@ -83,9 +83,14 @@ private fun WebAccountAvatar(name: String, size: androidx.compose.ui.unit.Dp) {
 private fun webPrefs(ctx: Context) =
     ctx.getSharedPreferences("emai_web", Context.MODE_PRIVATE)
 
-private fun lastUrl(ctx: Context, accId: String): String =
-    webPrefs(ctx).getString("url|$accId", null)
-        ?: "https://www.google.com"
+private fun lastUrl(ctx: Context, accId: String): String {
+    val saved = webPrefs(ctx).getString("url|$accId", null)?.trim()
+    // Alamat tersimpan kosong/about:blank/bukan http = mulai dari Google,
+    // jangan buka halaman Web dalam keadaan blank (laporan Bos 2026-12-30).
+    return if (saved.isNullOrBlank() || saved == "about:blank" ||
+        !(saved.startsWith("http://") || saved.startsWith("https://")))
+        "https://www.google.com" else saved
+}
 
 private fun saveUrl(ctx: Context, accId: String, url: String) {
     if (url.startsWith("http")) webPrefs(ctx).edit()
@@ -119,6 +124,10 @@ fun WebScreen(
     }
     var progress by remember(active?.id) { mutableStateOf(0) }
     var webView by remember(active?.id) { mutableStateOf<WebView?>(null) }
+    // Naik kalau renderer WebView mati (layar hitam blank) supaya
+    // AndroidView dibuat ulang dan load lagi, kayak renderEpoch YouAi.
+    var epoch by remember(active?.id) { mutableStateOf(0) }
+    var lastLoadAttempt by remember(active?.id, epoch) { mutableStateOf(0L) }
 
     BackHandler {
         val w = webView
@@ -203,7 +212,16 @@ fun WebScreen(
                 Icon(Icons.Filled.Search, "Cari / alamat web",
                     tint = accent, modifier = Modifier.size(24.dp))
             }
-            IconButton(onClick = { webView?.reload() },
+            IconButton(onClick = {
+                val w = webView
+                val acc = active
+                // Blank/about:blank tidak bisa di-reload, load alamat
+                // terakhir akun ini (atau Google) dari awal.
+                if (w != null && acc != null &&
+                    (w.url.isNullOrBlank() || w.url == "about:blank"))
+                    w.loadUrl(lastUrl(ctx, acc.id))
+                else w?.reload()
+            },
                 modifier = Modifier.size(44.dp)) {
                 Icon(Icons.Filled.Refresh, "Muat ulang halaman",
                     tint = WebHeaderText, modifier = Modifier.size(24.dp))
@@ -296,7 +314,9 @@ fun WebScreen(
         } else {
             // key per akun: pindah akun = WebView baru, profil akun itu
             // dipasang sebelum load pertama, cookie tidak tembus.
-            key(active.id) {
+            // Box weight(1f) kayak YouAi: tinggi WebView pasti sisa layar.
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+            key(active.id, epoch) {
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { c ->
@@ -325,6 +345,27 @@ fun WebScreen(
                             settings.builtInZoomControls = true
                             settings.displayZoomControls = false
                             webViewClient = object : WebViewClient() {
+                                // Renderer mati = layar hitam blank. Buat
+                                // ulang WebView (epoch naik), jangan diam.
+                                override fun onRenderProcessGone(
+                                    view: WebView,
+                                    detail: android.webkit.RenderProcessGoneDetail
+                                ): Boolean {
+                                    epoch++
+                                    return true
+                                }
+                                // Load gagal di frame utama jangan blank:
+                                // sekali fallback ke Google.
+                                override fun onReceivedError(
+                                    view: WebView,
+                                    request: android.webkit.WebResourceRequest,
+                                    error: android.webkit.WebResourceError
+                                ) {
+                                    if (request.isForMainFrame &&
+                                        request.url.toString() !=
+                                        "https://www.google.com")
+                                        view.loadUrl("https://www.google.com")
+                                }
                                 override fun onPageFinished(
                                     view: WebView, url: String
                                 ) {
@@ -343,8 +384,24 @@ fun WebScreen(
                                 ) { progress = newProgress }
                             }
                             webView = this
+                            lastLoadAttempt = System.currentTimeMillis()
                             loadUrl(lastUrl(ctx, active.id))
                         }
+                    },
+                    update = { w ->
+                        webView = w
+                        // Jaga-jaga blank: belum ada halaman sama sekali
+                        // = load alamat terakhir akun ini / Google.
+                        // Jeda 3 detik biar tidak restart load yang
+                        // lagi jalan (url masih about:blank sblm commit).
+                        val now = System.currentTimeMillis()
+                        if ((w.url.isNullOrBlank() || w.url == "about:blank") &&
+                            now - lastLoadAttempt > 3000) {
+                            lastLoadAttempt = now
+                            w.loadUrl(lastUrl(ctx, active.id))
+                        }
+                        w.resumeTimers()
+                        w.onResume()
                     },
                     onRelease = { w ->
                         // Sesi Google akun ini disimpan sebelum pindah/
@@ -355,10 +412,17 @@ fun WebScreen(
                                 ?.cookieManager?.flush()
                         } else CookieManager.getInstance().flush()
                         if (webView == w) webView = null
+                        w.onPause()
                         w.stopLoading()
-                        w.destroy()
+                        (w.parent as? android.view.ViewGroup)?.removeView(w)
+                        // Jangan destroy() langsung saat pindah akun:
+                        // renderer bersama bisa ikut mati dan WebView
+                        // akun baru jadi hitam blank (laporan Bos
+                        // 2026-12-30, YouAi juga tidak destroy di sini).
+                        w.postDelayed({ runCatching { w.destroy() } }, 1000)
                     }
                 )
+            }
             }
         }
     }
