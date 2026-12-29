@@ -250,6 +250,8 @@ fun EmAiApp(activity: MainActivity) {
         }
     }
     var notif by remember { mutableStateOf(Store.setting(ctx, "notif", true)) }
+    var notifActiveOnly by remember {
+        mutableStateOf(Store.setting(ctx, "notifActiveOnly", true)) }
     var realtime by remember { mutableStateOf(Store.setting(ctx, "realtime", true)) }
     var bubble by remember { mutableStateOf(Store.setting(ctx, "bubble", false)) }
     var accCols by remember { mutableStateOf(
@@ -689,6 +691,11 @@ fun EmAiApp(activity: MainActivity) {
             } else if (settingsOpen) {
                 SettingsScreen(
                     accent, dynamic, notif, realtime, bubble, accCols,
+                    notifActiveOnly = notifActiveOnly,
+                    onNotifActiveOnly = {
+                        notifActiveOnly = it
+                        Store.setSetting(ctx, "notifActiveOnly", it)
+                    },
                     onBack = { settingsOpen = false },
                     onDynamic = { dynamic = it; Store.setSetting(ctx, "dynamic", it) },
                     onNotif = {
@@ -1775,6 +1782,8 @@ fun MsgRow(
 fun SettingsScreen(
     accent: Color, dynamic: Boolean, notif: Boolean, realtime: Boolean = true,
     bubble: Boolean = false, accCols: Int = 4,
+    notifActiveOnly: Boolean = true,
+    onNotifActiveOnly: (Boolean) -> Unit = {},
     onBack: () -> Unit, onDynamic: (Boolean) -> Unit, onNotif: (Boolean) -> Unit,
     onRealtime: (Boolean) -> Unit = {}, onBubble: (Boolean) -> Unit = {},
     onAccCols: (Int) -> Unit = {},
@@ -1851,6 +1860,10 @@ fun SettingsScreen(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
                 SettingRow(Icons.Filled.Palette, "Tema warna dinamis", null, dynamic, onDynamic)
                 SettingRow(Icons.Filled.Notifications, "Notifikasi", null, notif, onNotif,
+                    accent = accent, clickableIcon = true)
+                SettingRow(Icons.Filled.Notifications, "Notif akun aktif saja",
+                    "Akun lain tetap masuk inbox, tapi diam",
+                    notifActiveOnly, onNotifActiveOnly,
                     accent = accent, clickableIcon = true)
                 SettingRow(Icons.Filled.Bolt, "Realtime OTP",
                     "Kode OTP langsung muncul, tanpa nunggu", realtime, onRealtime,

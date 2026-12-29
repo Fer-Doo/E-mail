@@ -127,6 +127,20 @@ object MailNotif {
 
     fun notifyNew(ctx: Context, acc: Account, msgsIn: List<Msg>,
                   bodies: Map<Long, String> = emptyMap()) {
+        // Filter per akun (Bos 2026-12-29): sudah pindah akun,
+        // notif/bubble akun lain jangan tembus bunyi. Gerbang satu
+        // titik di sini biar semua jalur (IDLE, polling, Gmail API,
+        // worker) kena; email tetap masuk inbox, lastUid tetap maju
+        // di pemanggil. Toggle Pengaturan "Notif akun aktif saja",
+        // default nyala; belum ada akun aktif = jangan blokir semua.
+        if (Store.setting(ctx, "notifActiveOnly", true)) {
+            val activeId = Store.activeId(ctx)
+            val activeEmail = Store.loadAccounts(ctx)
+                .firstOrNull { it.id == activeId }
+                ?.email?.trim()?.lowercase() ?: ""
+            if (activeEmail.isNotBlank() &&
+                acc.email.trim().lowercase() != activeEmail) return
+        }
         val nowMs = System.currentTimeMillis()
         val msgs = synchronized(recentNotified) {
             recentNotified.entries.removeAll { nowMs - it.value > 3 * 60_000L }
