@@ -345,6 +345,7 @@ fun EmAiApp(activity: MainActivity) {
     var drawerOpen by remember { mutableStateOf(false) }
     var sheetOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var webOpen by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var compose by remember { mutableStateOf<Triple<String, String, String>?>(null) }
     var ctxMsg by remember { mutableStateOf<Msg?>(null) }
@@ -750,6 +751,16 @@ fun EmAiApp(activity: MainActivity) {
                         }
                     },
                 )
+            } else if (webOpen) {
+                WebScreen(
+                    accounts = accounts,
+                    active = active,
+                    accent = accent,
+                    onPickAccount = { acc ->
+                        activeId = acc.id; Store.setActiveId(ctx, acc.id)
+                    },
+                    onBack = { webOpen = false },
+                )
             } else if (compose != null) {
                 ComposeScreen(accent, compose!!,
                     onBack = { compose = null },
@@ -793,6 +804,8 @@ fun EmAiApp(activity: MainActivity) {
                                 if (rtState == 2) Color(0xFF4ADE80)
                                 else Color(0xFFFF5252))
                         )
+                        Icon(Icons.Filled.Language, "Web", tint = accent,
+                            modifier = Modifier.size(22.dp).clickable { webOpen = true })
                         Icon(Icons.Filled.Search, "Cari", tint = accent,
                             modifier = Modifier.size(22.dp).clickable { searchOpen = !searchOpen })
                         Box {

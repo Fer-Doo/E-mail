@@ -22,8 +22,8 @@ android {
         applicationId = "com.emai.id"
         minSdk = 26
         targetSdk = 34
-        versionCode = 67
-        versionName = "0.1.66"
+        versionCode = 68
+        versionName = "0.1.67"
     }
 
     signingConfigs {
@@ -65,6 +65,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.fragment:fragment-ktx:1.8.5")
+    // WebView multi-profile per akun (WebScreen.kt), cara sama kayak YouAi
+    implementation("androidx.webkit:webkit:1.12.1")
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     // FCM wake (Push.kt): tanpa google-services.json Firebase
     // tidak terinisialisasi dan app jalan polling lokal seperti
