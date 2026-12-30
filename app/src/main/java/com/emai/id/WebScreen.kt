@@ -380,20 +380,28 @@ fun WebScreen(
                         switcherMenuExpanded = !switcherMenuExpanded
                     }
                 ) {
+                    // Kolom pencarian muncul = nama + chevron sembunyi,
+                    // yang tampil cuma avatar, biar kolomnya longgar
+                    // (Bos 2026-12-31). Tutup kolom = balik semula.
                     Row(
-                        Modifier.height(44.dp).padding(start = 6.dp, end = 10.dp),
+                        Modifier.height(44.dp).padding(
+                            start = 6.dp,
+                            end = if (showAddress) 6.dp else 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         WebAccountAvatar(active?.name ?: "?", 32.dp)
-                        Spacer(Modifier.width(8.dp))
-                        Text(active?.name ?: "Belum ada akun",
-                            color = WebHeaderText, fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 140.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Icon(Icons.Filled.KeyboardArrowDown, "Pindah akun",
-                            tint = WebHeaderMuted, modifier = Modifier.size(20.dp))
+                        if (!showAddress) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(active?.name ?: "Belum ada akun",
+                                color = WebHeaderText, fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 140.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Icon(Icons.Filled.KeyboardArrowDown, "Pindah akun",
+                                tint = WebHeaderMuted,
+                                modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
             }
@@ -423,10 +431,14 @@ fun WebScreen(
                 Icon(Icons.Filled.Search, "Cari / alamat web",
                     tint = accent, modifier = Modifier.size(24.dp))
             }
-            IconButton(onClick = { webView?.reload() },
-                modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Filled.Refresh, "Muat ulang halaman",
-                    tint = WebHeaderText, modifier = Modifier.size(24.dp))
+            // Refresh ikut sembunyi pas kolom pencarian muncul,
+            // biar kolomnya longgar (Bos 2026-12-31).
+            if (!showAddress) {
+                IconButton(onClick = { webView?.reload() },
+                    modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Filled.Refresh, "Muat ulang halaman",
+                        tint = WebHeaderText, modifier = Modifier.size(24.dp))
+                }
             }
             Box {
                 IconButton(onClick = { overflowMenuExpanded = true },

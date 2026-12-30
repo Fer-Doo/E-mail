@@ -22,8 +22,8 @@ android {
         applicationId = "com.emai.id"
         minSdk = 26
         targetSdk = 34
-        versionCode = 72
-        versionName = "0.1.71"
+        versionCode = 73
+        versionName = "0.1.72"
     }
 
     signingConfigs {
