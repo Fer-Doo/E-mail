@@ -375,8 +375,10 @@ fun WebScreen(
                     modifier = Modifier.size(44.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
+                        // Home + titik tiga dynamic/aksen kayak
+                        // pencarian, biar seragam (Bos 2026-12-31).
                         Icon(Icons.Filled.Home, "Kembali",
-                            tint = WebHeaderText,
+                            tint = accent,
                             modifier = Modifier.size(22.dp))
                     }
                 }
@@ -475,7 +477,7 @@ fun WebScreen(
                 IconButton(onClick = { overflowMenuExpanded = true },
                     modifier = Modifier.size(44.dp)) {
                     Icon(Icons.Filled.MoreVert, "Menu akun",
-                        tint = WebHeaderText, modifier = Modifier.size(24.dp))
+                        tint = accent, modifier = Modifier.size(24.dp))
                 }
                 DropdownMenu(
                     expanded = overflowMenuExpanded,
