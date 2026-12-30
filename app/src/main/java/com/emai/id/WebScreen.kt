@@ -674,6 +674,70 @@ fun WebScreen(
                 }
             }
         }
+        // Pencarian diklik = bookmark + riwayat 5 langsung tampil,
+        // sekali ketuk langsung ke tujuan, nggak buka menu dulu
+        // (Bos 2026-12-31). Menu titik tiga tetap buat simpan/
+        // kelola bookmark.
+        if (showAddress) {
+            val bookmarks = loadLinks(ctx, "bookmarks")
+            val history = active?.let {
+                loadLinks(ctx, "history|${it.id}") } ?: emptyList()
+            if (bookmarks.isNotEmpty() || history.isNotEmpty()) {
+                Column(
+                    Modifier.fillMaxWidth().background(Panel)
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    if (bookmarks.isNotEmpty()) {
+                        Text("Bookmark", color = Muted, fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold)
+                        bookmarks.forEach { link ->
+                            Column(
+                                Modifier.fillMaxWidth().clickable {
+                                    showAddress = false
+                                    address = link.url
+                                    webView?.loadUrl(link.url)
+                                }.padding(vertical = 6.dp)
+                            ) {
+                                Text(link.title, color = Txt,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(link.url, color = Muted,
+                                    fontSize = 11.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    if (history.isNotEmpty()) {
+                        if (bookmarks.isNotEmpty())
+                            Spacer(Modifier.height(8.dp))
+                        Text("Riwayat", color = Muted, fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold)
+                        history.forEach { link ->
+                            Column(
+                                Modifier.fillMaxWidth().clickable {
+                                    showAddress = false
+                                    address = link.url
+                                    webView?.loadUrl(link.url)
+                                }.padding(vertical = 6.dp)
+                            ) {
+                                Text(link.title, color = Txt,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(link.url, color = Muted,
+                                    fontSize = 11.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if (!multiProfile) {
             Text(
                 "WebView HP ini tidak mendukung profil terpisah, " +
