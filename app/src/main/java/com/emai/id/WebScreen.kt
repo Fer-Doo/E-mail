@@ -1,6 +1,7 @@
 package com.emai.id
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.content.Context
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -312,16 +313,59 @@ private object EmaiWebViews {
                 }
             }
             webChromeClient = object : WebChromeClient() {
-                // Popup login/daftar (window.open) dimuat di
-                // WebView yang sama, bukan jendela baru yang
-                // blank. Sesi/cookie profil akun ini tetap sama.
+                // Popup login/daftar (window.open/target=_blank):
+                // WebView anak sementara profil akun yang sama
+                // menangkap URL popup, lalu URL-nya dimuat di
+                // WebView utama dan anaknya dibuang. JANGAN
+                // transport.webView = view (WebView utama jadi
+                // host popup-nya sendiri) — crash FATAL
+                // "Parent WebView cannot host its own popup
+                // window" di HP Bos 2026-12-31 03:03.
                 override fun onCreateWindow(
                     view: WebView, isDialog: Boolean,
                     isUserGesture: Boolean, resultMsg: Message
                 ): Boolean {
+                    val child = WebView(view.context)
+                    if (multiProfile) {
+                        WebViewCompat.setProfile(child, acc.id)
+                    }
+                    child.settings.javaScriptEnabled = true
+                    child.settings.domStorageEnabled = true
+                    var handled = false
+                    fun capture(url: String?): Boolean {
+                        if (handled || url.isNullOrBlank() ||
+                            url == "about:blank") return handled
+                        handled = true
+                        val uri = Uri.parse(url)
+                        val scheme = uri.scheme?.lowercase()
+                        if (scheme == "https" || scheme == "http") {
+                            view.loadUrl(url)
+                        } else {
+                            runCatching {
+                                view.context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, uri))
+                            }
+                        }
+                        child.post {
+                            child.stopLoading()
+                            child.destroy()
+                        }
+                        return true
+                    }
+                    child.webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            v: WebView?, request: WebResourceRequest?
+                        ): Boolean = capture(request?.url?.toString())
+                        override fun onPageStarted(
+                            v: WebView?, url: String?,
+                            favicon: Bitmap?
+                        ) {
+                            capture(url)
+                        }
+                    }
                     val transport = resultMsg.obj as
                         WebView.WebViewTransport
-                    transport.webView = view
+                    transport.webView = child
                     resultMsg.sendToTarget()
                     return true
                 }
