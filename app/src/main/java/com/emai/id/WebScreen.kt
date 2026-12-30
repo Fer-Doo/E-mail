@@ -20,7 +20,9 @@ import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -140,6 +142,13 @@ private fun addBookmark(ctx: Context, title: String?, url: String) {
     val rest = loadLinks(ctx, "bookmarks").filter { it.url != url }
     val entry = WebLink(title?.takeIf { it.isNotBlank() } ?: url, url)
     saveLinks(ctx, "bookmarks", listOf(entry) + rest)
+}
+
+// Hapus bookmark: tekan lama judulnya di panel (Bos 2026-12-31,
+// bookmark tesnya mau dihapus).
+private fun removeBookmark(ctx: Context, url: String) {
+    saveLinks(ctx, "bookmarks",
+        loadLinks(ctx, "bookmarks").filter { it.url != url })
 }
 
 private fun normalizeUrl(raw: String): String {
@@ -358,12 +367,15 @@ private object EmaiWebViews {
 // Panel bookmark tersimpan (Bos 2026-12-31): muncul kanan atas
 // kayak screenshot Bos, isinya langsung judul halaman saja — teks
 // "Bookmark" dan alamat di panel dihapus. Ketuk judul langsung ke
-// tujuan, klik di luar nutup sendiri.
+// tujuan, klik di luar nutup sendiri. Tekan lama judul = hapus
+// bookmark itu (Bos 2026-12-31).
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BoxScope.WebLinkPanel(
     links: List<WebLink>,
     emptyText: String,
     onPick: (WebLink) -> Unit,
+    onLongPick: (WebLink) -> Unit,
     onClose: () -> Unit,
 ) {
     Box(
@@ -387,7 +399,9 @@ private fun BoxScope.WebLinkPanel(
                     fontWeight = FontWeight.SemiBold, maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth()
-                        .clickable { onPick(link) }
+                        .combinedClickable(
+                            onClick = { onPick(link) },
+                            onLongClick = { onLongPick(link) })
                         .padding(vertical = 6.dp))
             }
         }
@@ -425,6 +439,8 @@ fun WebScreen(
     var showAddress by remember(active?.id) { mutableStateOf(false) }
     val addressFocus = remember { FocusRequester() }
     var showBookmarks by remember(active?.id) { mutableStateOf(false) }
+    // Naik tiap bookmark dihapus biar panel langsung ke-refresh.
+    var bookmarkEpoch by remember { mutableStateOf(0) }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
@@ -635,31 +651,8 @@ fun WebScreen(
             }
             }
         }
-        // Pencarian diklik = bookmark langsung tampil, sekali
-        // ketuk langsung ke tujuan (Bos 2026-12-31). Judul saja:
-        // URL cuma muncul di kolom tengah, tidak dobel.
-        if (showAddress) {
-            val bookmarks = loadLinks(ctx, "bookmarks")
-            if (bookmarks.isNotEmpty()) {
-                Column(
-                    Modifier.fillMaxWidth().background(Panel)
-                        .heightIn(max = 360.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                ) {
-                    bookmarks.forEach { link ->
-                        Text(link.title, color = Txt, fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold, maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                showAddress = false
-                                address = link.url
-                                webView?.loadUrl(link.url)
-                            }.padding(vertical = 6.dp))
-                    }
-                }
-            }
-        }
+        // Daftar bookmark di bawah URL dihapus (Bos 2026-12-31):
+        // bookmark cuma satu, panel dari ikon bookmark header saja.
         if (!multiProfile) {
             Text(
                 "WebView HP ini tidak mendukung profil terpisah, " +
@@ -806,12 +799,16 @@ fun WebScreen(
     }
     if (showBookmarks) {
         WebLinkPanel(
-            links = loadLinks(ctx, "bookmarks"),
+            links = remember(bookmarkEpoch) { loadLinks(ctx, "bookmarks") },
             emptyText = "Belum ada bookmark. Simpan dari menu titik tiga.",
             onPick = { link ->
                 showBookmarks = false
                 address = link.url
                 webView?.loadUrl(link.url)
+            },
+            onLongPick = { link ->
+                removeBookmark(ctx, link.url)
+                bookmarkEpoch++
             },
             onClose = { showBookmarks = false })
     }
