@@ -31,13 +31,11 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -116,10 +114,11 @@ private fun saveUrl(ctx: Context, accId: String, url: String) {
         .putString("url|$accId", url).apply()
 }
 
-// Bookmark + riwayat WebView (Bos 2026-12-31, biar nggak
-// bolak-balik copy-paste): judul+URL teks saja biar nggak bengkak.
-// Bookmark satu daftar buat semua akun (ketuk = buka di WebView
-// akun aktif, sesi tetap), riwayat per akun dibatasi 5 terakhir.
+// Bookmark WebView (Bos 2026-12-31, biar nggak bolak-balik
+// copy-paste): judul+URL teks saja biar nggak bengkak. Satu daftar
+// buat semua akun, ketuk = buka di WebView akun aktif, sesi tetap.
+// Riwayat dihapus Bos 2026-12-31: browser di email cuma sebentar
+// buat keperluan, riwayat nggak penting.
 private data class WebLink(val title: String, val url: String)
 
 private fun loadLinks(ctx: Context, key: String): List<WebLink> =
@@ -134,16 +133,6 @@ private fun saveLinks(ctx: Context, key: String, links: List<WebLink>) {
     webPrefs(ctx).edit().putString(key, links.joinToString("\n") {
         it.title.replace("\t", " ").replace("\n", " ") + "\t" + it.url
     }).apply()
-}
-
-private fun recordHistory(
-    ctx: Context, accId: String, title: String?, url: String
-) {
-    if (!url.startsWith("http")) return
-    val key = "history|$accId"
-    val rest = loadLinks(ctx, key).filter { it.url != url }
-    val entry = WebLink(title?.takeIf { it.isNotBlank() } ?: url, url)
-    saveLinks(ctx, key, (listOf(entry) + rest).take(5))
 }
 
 private fun addBookmark(ctx: Context, title: String?, url: String) {
@@ -366,11 +355,12 @@ private object EmaiWebViews {
     }
 }
 
-// Panel bookmark/riwayat: judul+URL, ketuk langsung buka di
-// WebView yang sama, klik di luar nutup sendiri (Bos 2026-12-31).
+// Panel bookmark tersimpan (Bos 2026-12-31): muncul kanan atas
+// kayak screenshot Bos, isinya langsung judul halaman saja — teks
+// "Bookmark" dan alamat di panel dihapus. Ketuk judul langsung ke
+// tujuan, klik di luar nutup sendiri.
 @Composable
 private fun BoxScope.WebLinkPanel(
-    title: String,
     links: List<WebLink>,
     emptyText: String,
     onPick: (WebLink) -> Unit,
@@ -390,22 +380,15 @@ private fun BoxScope.WebLinkPanel(
     ) {
         Column(Modifier.heightIn(max = 320.dp)
             .verticalScroll(rememberScrollState())) {
-            Text(title, color = Txt, fontSize = 14.sp,
-                fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(8.dp))
             if (links.isEmpty())
                 Text(emptyText, color = Muted, fontSize = 12.sp)
             links.forEach { link ->
-                Column(
-                    Modifier.fillMaxWidth().clickable { onPick(link) }
-                        .padding(vertical = 6.dp)
-                ) {
-                    Text(link.title, color = Txt, fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
-                    Text(link.url, color = Muted, fontSize = 11.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                Text(link.title, color = Txt, fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
+                        .clickable { onPick(link) }
+                        .padding(vertical = 6.dp))
             }
         }
     }
@@ -442,50 +425,9 @@ fun WebScreen(
     var showAddress by remember(active?.id) { mutableStateOf(false) }
     val addressFocus = remember { FocusRequester() }
     var showBookmarks by remember(active?.id) { mutableStateOf(false) }
-    var showHistory by remember(active?.id) { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-        // Bar info halaman kayak Chrome (Bos 2026-12-31): keluar
-        // pas pencarian diklik, di atas kolom pencarian. Globe +
-        // judul + URL halaman aktif, kanan salin URL + pensil
-        // fokus edit kolom alamat.
-        if (showAddress) {
-            val pageUrl = webView?.url?.takeIf { it.isNotBlank() }
-                ?: address
-            val pageTitle = webView?.title?.takeIf { it.isNotBlank() }
-                ?: pageUrl
-            Row(
-                Modifier.fillMaxWidth().background(WebHeaderBg)
-                    .padding(start = 16.dp, end = 4.dp, top = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Filled.Language, "Halaman",
-                    tint = WebHeaderMuted, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(pageTitle, color = WebHeaderText,
-                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(pageUrl, color = WebHeaderMuted, fontSize = 12.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                IconButton(onClick = {
-                    val cm = ctx.getSystemService(
-                        Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    cm?.setPrimaryClip(
-                        ClipData.newPlainText("URL", pageUrl))
-                }, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Filled.ContentCopy, "Salin URL",
-                        tint = accent, modifier = Modifier.size(22.dp))
-                }
-                IconButton(onClick = { addressFocus.requestFocus() },
-                    modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Filled.Edit, "Edit alamat",
-                        tint = accent, modifier = Modifier.size(22.dp))
-                }
-            }
-        }
         // Header persis YouAi: home bulat | pill akun
         // (avatar, nama, chevron) | cari, refresh, menu titik-tiga.
         // Ketuk pill akun membuka daftar akun 2 kolom kayak daftar
@@ -564,7 +506,7 @@ fun WebScreen(
                         .clip(FieldShape)
                         .background(WebHeaderSurface)
                         .border(1.dp, WebHeaderBorder, FieldShape)
-                        .padding(horizontal = 12.dp),
+                        .padding(start = 12.dp, end = 4.dp),
                     singleLine = true,
                     textStyle = TextStyle(color = WebHeaderText,
                         fontSize = 14.sp),
@@ -579,12 +521,34 @@ fun WebScreen(
                         webView?.loadUrl(url)
                     }),
                     decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (address.isEmpty())
-                                Text("Alamat web", maxLines = 1,
-                                    color = WebHeaderMuted,
-                                    fontSize = 14.sp)
-                            inner()
+                        // Ikon salin dikecilin, masuk DI DALAM kolom
+                        // URL di dalam border-nya (Bos 2026-12-31).
+                        Row(verticalAlignment =
+                                Alignment.CenterVertically) {
+                            Box(Modifier.weight(1f),
+                                contentAlignment =
+                                    Alignment.CenterStart) {
+                                if (address.isEmpty())
+                                    Text("Alamat web", maxLines = 1,
+                                        color = WebHeaderMuted,
+                                        fontSize = 14.sp)
+                                inner()
+                            }
+                            IconButton(onClick = {
+                                val url = address.ifBlank {
+                                    webView?.url ?: "" }
+                                if (url.isNotBlank()) {
+                                    val cm = ctx.getSystemService(
+                                        Context.CLIPBOARD_SERVICE)
+                                        as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData
+                                        .newPlainText("URL", url))
+                                }
+                            }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Filled.ContentCopy,
+                                    "Salin URL", tint = accent,
+                                    modifier = Modifier.size(16.dp))
+                            }
                         }
                     })
             } else {
@@ -595,15 +559,17 @@ fun WebScreen(
                 Icon(Icons.Filled.Search, "Cari / alamat web",
                     tint = accent, modifier = Modifier.size(24.dp))
             }
-            // Refresh ikut sembunyi pas kolom pencarian muncul,
-            // biar kolomnya longgar (Bos 2026-12-31).
+            // Refresh pindah masuk menu titik tiga, tempatnya di
+            // header diganti bookmark tersimpan (Bos 2026-12-31):
+            // ketuk membuka panel judul bookmark, ketuk judul
+            // langsung ke tujuan. Titik tiga ikut sembunyi pas
+            // pencarian diklik, balik pas ditutup.
             if (!showAddress) {
-                IconButton(onClick = { webView?.reload() },
+                IconButton(onClick = { showBookmarks = true },
                     modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Filled.Refresh, "Muat ulang halaman",
-                        tint = WebHeaderText, modifier = Modifier.size(24.dp))
+                    Icon(Icons.Filled.Bookmark, "Bookmark tersimpan",
+                        tint = accent, modifier = Modifier.size(24.dp))
                 }
-            }
             Box {
                 IconButton(onClick = { overflowMenuExpanded = true },
                     modifier = Modifier.size(44.dp)) {
@@ -624,10 +590,10 @@ fun WebScreen(
                             switcherMenuExpanded = true
                         })
                     DropdownMenuItem(
-                        text = { Text("Bookmark", color = WebHeaderText) },
+                        text = { Text("Muat ulang", color = WebHeaderText) },
                         onClick = {
                             overflowMenuExpanded = false
-                            showBookmarks = true
+                            webView?.reload()
                         })
                     DropdownMenuItem(
                         text = { Text("Simpan bookmark", color = WebHeaderText) },
@@ -636,12 +602,6 @@ fun WebScreen(
                             webView?.url?.let { url ->
                                 addBookmark(ctx, webView?.title, url)
                             }
-                        })
-                    DropdownMenuItem(
-                        text = { Text("Riwayat", color = WebHeaderText) },
-                        onClick = {
-                            overflowMenuExpanded = false
-                            showHistory = true
                         })
                     DropdownMenuItem(
                         text = { Text("Buka di browser", color = WebHeaderText) },
@@ -673,67 +633,29 @@ fun WebScreen(
                         })
                 }
             }
+            }
         }
-        // Pencarian diklik = bookmark + riwayat 5 langsung tampil,
-        // sekali ketuk langsung ke tujuan, nggak buka menu dulu
-        // (Bos 2026-12-31). Menu titik tiga tetap buat simpan/
-        // kelola bookmark.
+        // Pencarian diklik = bookmark langsung tampil, sekali
+        // ketuk langsung ke tujuan (Bos 2026-12-31). Judul saja:
+        // URL cuma muncul di kolom tengah, tidak dobel.
         if (showAddress) {
             val bookmarks = loadLinks(ctx, "bookmarks")
-            val history = active?.let {
-                loadLinks(ctx, "history|${it.id}") } ?: emptyList()
-            if (bookmarks.isNotEmpty() || history.isNotEmpty()) {
+            if (bookmarks.isNotEmpty()) {
                 Column(
                     Modifier.fillMaxWidth().background(Panel)
                         .heightIn(max = 360.dp)
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    if (bookmarks.isNotEmpty()) {
-                        Text("Bookmark", color = Muted, fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold)
-                        bookmarks.forEach { link ->
-                            Column(
-                                Modifier.fillMaxWidth().clickable {
-                                    showAddress = false
-                                    address = link.url
-                                    webView?.loadUrl(link.url)
-                                }.padding(vertical = 6.dp)
-                            ) {
-                                Text(link.title, color = Txt,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis)
-                                Text(link.url, color = Muted,
-                                    fontSize = 11.sp, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                    if (history.isNotEmpty()) {
-                        if (bookmarks.isNotEmpty())
-                            Spacer(Modifier.height(8.dp))
-                        Text("Riwayat", color = Muted, fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold)
-                        history.forEach { link ->
-                            Column(
-                                Modifier.fillMaxWidth().clickable {
-                                    showAddress = false
-                                    address = link.url
-                                    webView?.loadUrl(link.url)
-                                }.padding(vertical = 6.dp)
-                            ) {
-                                Text(link.title, color = Txt,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis)
-                                Text(link.url, color = Muted,
-                                    fontSize = 11.sp, maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis)
-                            }
-                        }
+                    bookmarks.forEach { link ->
+                        Text(link.title, color = Txt, fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                showAddress = false
+                                address = link.url
+                                webView?.loadUrl(link.url)
+                            }.padding(vertical = 6.dp))
                     }
                 }
             }
@@ -767,10 +689,9 @@ fun WebScreen(
                         EmaiWebViews.getOrCreate(
                             c, active, multiProfile,
                             onProgress = { progress = it },
-                            onPageFinished = { url, title ->
+                            onPageFinished = { url, _ ->
                                 address = url
                                 saveUrl(ctx, active.id, url)
-                                recordHistory(ctx, active.id, title, url)
                                 if (multiProfile) runCatching {
                                     ProfileStore.getInstance()
                                         .getProfile(active.id)
@@ -885,7 +806,6 @@ fun WebScreen(
     }
     if (showBookmarks) {
         WebLinkPanel(
-            title = "Bookmark",
             links = loadLinks(ctx, "bookmarks"),
             emptyText = "Belum ada bookmark. Simpan dari menu titik tiga.",
             onPick = { link ->
@@ -894,19 +814,6 @@ fun WebScreen(
                 webView?.loadUrl(link.url)
             },
             onClose = { showBookmarks = false })
-    }
-    if (showHistory) {
-        WebLinkPanel(
-            title = "Riwayat",
-            links = active?.let { loadLinks(ctx, "history|${it.id}") }
-                ?: emptyList(),
-            emptyText = "Belum ada riwayat akun ini.",
-            onPick = { link ->
-                showHistory = false
-                address = link.url
-                webView?.loadUrl(link.url)
-            },
-            onClose = { showHistory = false })
     }
     }
 }
