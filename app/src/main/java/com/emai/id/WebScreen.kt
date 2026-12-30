@@ -21,6 +21,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -646,6 +647,14 @@ fun WebScreen(
     // pil aksen pas nama akun aktif, nama doang). Dropdown manjang
     // full layar dibuang atas perintah Bos 2026-12-31.
     if (switcherMenuExpanded) {
+        // Klik objek lain / di luar panel = panel nutup sendiri,
+        // nggak manual (Bos 2026-12-31).
+        Box(
+            Modifier.fillMaxSize().clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { switcherMenuExpanded = false }
+        )
         Box(
             Modifier.align(Alignment.TopStart)
                 .padding(start = 10.dp, top = 64.dp)
