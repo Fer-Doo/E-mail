@@ -13,6 +13,14 @@ import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.os.Message
 import android.webkit.WebSettings
+import android.webkit.JavascriptInterface
+import android.util.Base64
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.spec.GCMParameterSpec
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.activity.compose.BackHandler
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -164,6 +172,153 @@ private fun updateBookmark(ctx: Context, oldUrl: String,
         .distinctBy { it.url })
 }
 
+
+// Password otomatis WebView (Bos 2026-12-31): password login situs
+// disimpan per akun email + per host, TERENKRIPSI AES-GCM dengan
+// kunci di Android Keystore (tidak pernah plain text di prefs).
+// Isi otomatis cuma kalau host persis sama + https, situs beda
+// origin tidak pernah diisi.
+private data class SavedPw(val accId: String, val host: String,
+                           val username: String, val password: String)
+
+private fun pwPrefs(ctx: Context) =
+    ctx.getSharedPreferences("emai_web_pw", Context.MODE_PRIVATE)
+
+private fun pwKey(): javax.crypto.SecretKey {
+    val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    (ks.getEntry("emai_web_pw", null) as? KeyStore.SecretKeyEntry)
+        ?.let { return it.secretKey }
+    val gen = KeyGenerator.getInstance(
+        android.security.keystore.KeyProperties.KEY_ALGORITHM_AES,
+        "AndroidKeyStore")
+    gen.init(android.security.keystore.KeyGenParameterSpec.Builder(
+        "emai_web_pw",
+        android.security.keystore.KeyProperties.PURPOSE_ENCRYPT or
+            android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+        .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+        .setEncryptionPaddings(
+            android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+        .setKeySize(256).build())
+    return gen.generateKey()
+}
+
+private fun loadPasswords(ctx: Context): List<SavedPw> = runCatching {
+    val raw = pwPrefs(ctx).getString("vault", null) ?: return emptyList()
+    val parts = raw.split(":", limit = 2)
+    if (parts.size != 2) return emptyList()
+    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+    cipher.init(Cipher.DECRYPT_MODE, pwKey(),
+        GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)))
+    val json = String(cipher.doFinal(
+        Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8)
+    val arr = JSONArray(json)
+    (0 until arr.length()).map { i ->
+        val o = arr.getJSONObject(i)
+        SavedPw(o.getString("a"), o.getString("h"),
+            o.getString("u"), o.getString("p"))
+    }
+}.getOrDefault(emptyList())
+
+private fun savePasswords(ctx: Context, list: List<SavedPw>) {
+    runCatching {
+        val arr = JSONArray()
+        list.forEach { arr.put(JSONObject()
+            .put("a", it.accId).put("h", it.host)
+            .put("u", it.username).put("p", it.password)) }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, pwKey())
+        val packed = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) +
+            ":" + Base64.encodeToString(
+                cipher.doFinal(arr.toString().toByteArray(Charsets.UTF_8)),
+                Base64.NO_WRAP)
+        pwPrefs(ctx).edit().putString("vault", packed).apply()
+    }
+}
+
+private fun upsertPassword(ctx: Context, pw: SavedPw) {
+    savePasswords(ctx, listOf(pw) + loadPasswords(ctx).filterNot {
+        it.accId == pw.accId && it.host == pw.host &&
+            it.username == pw.username })
+}
+
+private fun deletePassword(ctx: Context, pw: SavedPw) {
+    savePasswords(ctx, loadPasswords(ctx).filterNot {
+        it.accId == pw.accId && it.host == pw.host &&
+            it.username == pw.username })
+}
+
+private fun hostOf(url: String?): String? =
+    url?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        ?.takeIf { it.scheme == "https" }?.host?.lowercase()
+
+// Script isi + tangkap login. Isi: kolom username/email + password
+// yang kelihatan, cuma host yang sudah dicek di Kotlin. Tangkap:
+// submit form / klik tombol di form berisi password -> bridge
+// minta izin simpan ke Bos (tidak simpan diam-diam).
+private fun passwordScript(username: String?, password: String?): String {
+    val u = JSONObject.quote(username ?: "")
+    val pw = JSONObject.quote(password ?: "")
+    return """
+(function(){
+ if(window.__emaiPw) { window.__emaiPwFill && window.__emaiPwFill(); return; }
+ window.__emaiPw = true;
+ var U = $u, P = $pw;
+ function visible(el){ return el && el.offsetParent !== null &&
+   el.type !== 'hidden'; }
+ function pwField(){ var l=document.querySelectorAll(
+   'input[type=password]'); for(var i=0;i<l.length;i++)
+   if(visible(l[i])) return l[i]; return null; }
+ function userField(p){
+   var sels=['input[type=email]','input[autocomplete=username]',
+     'input[autocomplete=email]','input[name*=user i]',
+     'input[name*=email i]','input[name*=login i]',
+     'input[id*=user i]','input[id*=email i]'];
+   for(var i=0;i<sels.length;i++){ var l=document.querySelectorAll(sels[i]);
+     for(var j=0;j<l.length;j++) if(visible(l[j])) return l[j]; }
+   if(p && p.form){ var l=p.form.querySelectorAll(
+     'input[type=text],input:not([type])');
+     for(var k=0;k<l.length;k++) if(visible(l[k])) return l[k]; }
+   var t=document.querySelectorAll('input[type=text]');
+   for(var m=0;m<t.length;m++) if(visible(t[m])) return t[m];
+   return null; }
+ function setVal(el,v){ if(!el||!v) return;
+   var d=Object.getOwnPropertyDescriptor(
+     window.HTMLInputElement.prototype,'value');
+   if(d&&d.set) d.set.call(el,v); else el.value=v;
+   el.dispatchEvent(new Event('input',{bubbles:true}));
+   el.dispatchEvent(new Event('change',{bubbles:true})); }
+ window.__emaiPwFill = function(){
+   if(!U && !P) return;
+   var p=pwField(), u=userField(p);
+   if(u && !u.value) setVal(u,U);
+   if(p && P && !p.value) setVal(p,P);
+ };
+ function capture(){
+   var p=pwField(); if(!p||!p.value) return;
+   var u=userField(p);
+   try{ EmaiPw.onSubmit(location.host, u?u.value:'', p.value); }catch(e){}
+ }
+ document.addEventListener('submit',function(e){
+   if(e.target && e.target.querySelector &&
+      e.target.querySelector('input[type=password]')) capture();
+ },true);
+ document.addEventListener('click',function(e){
+   var t=e.target;
+   if(t && (t.type==='submit' ||
+      (t.closest && t.closest('button,input[type=submit]')))){
+     var p=pwField(); if(p) setTimeout(capture,50);
+   }
+ },true);
+ window.__emaiPwFill();
+ var n=0, iv=setInterval(function(){ window.__emaiPwFill();
+   if(++n>10) clearInterval(iv); },700);
+ try{ new MutationObserver(function(){ window.__emaiPwFill(); })
+   .observe(document.documentElement,{childList:true,subtree:true});
+ }catch(e){}
+})();
+""".trimIndent()
+}
+
 private fun normalizeUrl(raw: String): String {
     val t = raw.trim()
     if (t.isEmpty()) return "https://www.google.com"
@@ -185,7 +340,10 @@ private fun normalizeUrl(raw: String): String {
 private object EmaiWebViews {
     private val cache = LinkedHashMap<String, WebView>()
     private val progressCallbacks = mutableMapOf<String, (Int) -> Unit>()
-    private val pageCallbacks = mutableMapOf<String, (String, String?) -> Unit>()
+    private val pageCallbacks =
+        mutableMapOf<String, (String, String?, WebView) -> Unit>()
+    private val savePwCallbacks =
+        mutableMapOf<String, (SavedPw) -> Unit>()
     private val rendererCallbacks = mutableMapOf<String, () -> Unit>()
     private val lastProgress = mutableMapOf<String, Int>()
 
@@ -195,12 +353,14 @@ private object EmaiWebViews {
         acc: Account,
         multiProfile: Boolean,
         onProgress: (Int) -> Unit,
-        onPageFinished: (String, String?) -> Unit,
+        onPageFinished: (String, String?, WebView) -> Unit,
         onRendererGone: () -> Unit,
+        onSavePassword: (SavedPw) -> Unit,
     ): WebView {
         progressCallbacks[acc.id] = onProgress
         pageCallbacks[acc.id] = onPageFinished
         rendererCallbacks[acc.id] = onRendererGone
+        savePwCallbacks[acc.id] = onSavePassword
 
         cache[acc.id]?.let { existing ->
             (existing.parent as? ViewGroup)?.removeView(existing)
@@ -280,6 +440,25 @@ private object EmaiWebViews {
                 setSupportMultipleWindows(true)
                 javaScriptCanOpenWindowsAutomatically = true
             }
+            // Bridge tangkap login: situs cuma bisa MINTA simpan,
+            // tidak bisa membaca password tersimpan. Host dicek
+            // ulang lawan URL WebView saat ini, beda = ditolak.
+            addJavascriptInterface(object {
+                @JavascriptInterface
+                fun onSubmit(host: String, username: String,
+                             password: String) {
+                    val cur = hostOf(url) ?: return
+                    if (cur != host.lowercase() || password.isEmpty())
+                        return
+                    val user = username.ifBlank { acc.email }
+                    val pw = SavedPw(acc.id, cur, user, password)
+                    val existing = loadPasswords(ctx).firstOrNull {
+                        it.accId == pw.accId && it.host == pw.host &&
+                            it.username == pw.username }
+                    if (existing?.password == password) return
+                    post { savePwCallbacks[acc.id]?.invoke(pw) }
+                }
+            }, "EmaiPw")
             webViewClient = object : WebViewClient() {
                 // Persis YouAi: http/https dimuat di WebView,
                 // skema lain (intent://, tel:, market:, app
@@ -302,7 +481,7 @@ private object EmaiWebViews {
                 }
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
-                    pageCallbacks[acc.id]?.invoke(url, view.title)
+                    pageCallbacks[acc.id]?.invoke(url, view.title, view)
                 }
                 override fun onRenderProcessGone(
                     view: WebView, detail: RenderProcessGoneDetail
@@ -410,6 +589,7 @@ private object EmaiWebViews {
         progressCallbacks.remove(id)
         pageCallbacks.remove(id)
         rendererCallbacks.remove(id)
+        savePwCallbacks.remove(id)
         val webView = cache.remove(id) ?: return
         (webView.parent as? ViewGroup)?.removeView(webView)
         webView.stopLoading()
@@ -499,6 +679,11 @@ fun WebScreen(
     var bookmarkEpoch by remember { mutableStateOf(0) }
     // Bookmark yang lagi diedit (tekan lama judul di panel).
     var editing by remember { mutableStateOf<WebLink?>(null) }
+    // Password otomatis: tawaran simpan sesudah submit login +
+    // daftar password tersimpan akun aktif (menu titik tiga).
+    var pendingSave by remember { mutableStateOf<SavedPw?>(null) }
+    var showPasswords by remember(active?.id) { mutableStateOf(false) }
+    var pwEpoch by remember { mutableStateOf(0) }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
@@ -678,6 +863,12 @@ fun WebScreen(
                             }
                         })
                     DropdownMenuItem(
+                        text = { Text("Password tersimpan", color = WebHeaderText) },
+                        onClick = {
+                            overflowMenuExpanded = false
+                            showPasswords = true
+                        })
+                    DropdownMenuItem(
                         text = { Text("Buka di browser", color = WebHeaderText) },
                         onClick = {
                             overflowMenuExpanded = false
@@ -740,9 +931,20 @@ fun WebScreen(
                         EmaiWebViews.getOrCreate(
                             c, active, multiProfile,
                             onProgress = { progress = it },
-                            onPageFinished = { url, _ ->
+                            onPageFinished = { url, _, view ->
                                 address = url
                                 saveUrl(ctx, active.id, url)
+                                // Isi otomatis cuma host persis sama
+                                // + https; script tangkap login selalu
+                                // dipasang, simpan tetap minta izin.
+                                val host = hostOf(url)
+                                val saved = host?.let { h ->
+                                    loadPasswords(ctx).firstOrNull {
+                                        it.accId == active.id &&
+                                            it.host == h } }
+                                view.evaluateJavascript(
+                                    passwordScript(saved?.username,
+                                        saved?.password), null)
                                 if (multiProfile) runCatching {
                                     ProfileStore.getInstance()
                                         .getProfile(active.id)
@@ -750,6 +952,7 @@ fun WebScreen(
                                 } else CookieManager.getInstance().flush()
                             },
                             onRendererGone = { epoch++ },
+                            onSavePassword = { pendingSave = it },
                         ).apply {
                             if (url.isNullOrBlank() ||
                                 url == "about:blank")
@@ -866,6 +1069,80 @@ fun WebScreen(
             },
             onLongPick = { link -> editing = link },
             onClose = { showBookmarks = false })
+    }
+    // Tawaran simpan password sesudah submit login (Bos
+    // 2026-12-31): tidak simpan diam-diam.
+    pendingSave?.let { pw ->
+        AlertDialog(
+            onDismissRequest = { pendingSave = null },
+            containerColor = Panel,
+            title = { Text("Simpan password?", color = Txt) },
+            text = { Text("${pw.host}\n${pw.username}",
+                color = Muted, fontSize = 13.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    upsertPassword(ctx, pw)
+                    pwEpoch++
+                    pendingSave = null
+                }) { Text("Simpan", color = accent) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingSave = null }) {
+                    Text("Jangan", color = Muted)
+                }
+            })
+    }
+    // Daftar password tersimpan akun aktif: ketuk = lihat/sembunyi,
+    // Hapus buat buang. Isinya terenkripsi Keystore.
+    if (showPasswords) {
+        val mine = remember(pwEpoch, active?.id) {
+            loadPasswords(ctx).filter { it.accId == active?.id } }
+        var shown by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { showPasswords = false },
+            containerColor = Panel,
+            title = { Text("Password tersimpan", color = Txt) },
+            text = {
+                Column(Modifier.heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState())) {
+                    if (mine.isEmpty())
+                        Text("Belum ada. Login situs dulu, nanti " +
+                            "ditawari simpan.", color = Muted,
+                            fontSize = 12.sp)
+                    mine.forEach { pw ->
+                        val key = pw.host + "|" + pw.username
+                        Row(Modifier.fillMaxWidth()
+                            .clickable {
+                                shown = if (shown == key) null else key }
+                            .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(pw.host, color = Txt, fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(pw.username, color = Muted,
+                                    fontSize = 12.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                                Text(if (shown == key) pw.password
+                                    else "••••••••", color = Muted,
+                                    fontSize = 12.sp, maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis)
+                            }
+                            TextButton(onClick = {
+                                deletePassword(ctx, pw)
+                                pwEpoch++
+                            }) { Text("Hapus",
+                                color = Color(0xFFFF8A80)) }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPasswords = false }) {
+                    Text("Tutup", color = accent)
+                }
+            })
     }
     // Dialog edit bookmark: judul + URL bisa diubah, Hapus buat
     // buang bookmark tes (Bos 2026-12-31).
