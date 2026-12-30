@@ -9,6 +9,8 @@ import android.webkit.WebViewClient
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebResourceRequest
+import android.os.Message
 import android.webkit.WebSettings
 import androidx.activity.compose.BackHandler
 import android.content.ClipData
@@ -208,8 +210,35 @@ private object EmaiWebViews {
                 safeBrowsingEnabled = false
                 setGeolocationEnabled(false)
                 offscreenPreRaster = false
+                // Login/daftar situs lain sering buka popup
+                // (window.open / target=_blank, mis. Google):
+                // tanpa ini popup-nya blank (laporan Bos
+                // 2026-12-30 18:30). Popup dimuat di WebView
+                // yang sama lewat onCreateWindow di bawah,
+                // sesi profil akun ini tetap kepakai.
+                setSupportMultipleWindows(true)
+                javaScriptCanOpenWindowsAutomatically = true
             }
             webViewClient = object : WebViewClient() {
+                // Persis YouAi: http/https dimuat di WebView,
+                // skema lain (intent://, tel:, market:, app
+                // login) dilempar ke app luar. Tanpa ini
+                // redirect login/daftar situs lain jadi halaman
+                // error blank ERR_UNKNOWN_URL_SCHEME.
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?, request: WebResourceRequest?
+                ): Boolean {
+                    val uri = request?.url ?: return false
+                    val scheme = uri.scheme?.lowercase() ?: return false
+                    if (scheme == "https" || scheme == "http") {
+                        return false
+                    }
+                    runCatching {
+                        view?.context?.startActivity(
+                            Intent(Intent.ACTION_VIEW, uri))
+                    }
+                    return true
+                }
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
                     pageCallbacks[acc.id]?.invoke(url)
@@ -223,6 +252,22 @@ private object EmaiWebViews {
                 }
             }
             webChromeClient = object : WebChromeClient() {
+                // Popup login/daftar (window.open) dimuat di
+                // WebView yang sama, bukan jendela baru yang
+                // blank. Sesi/cookie profil akun ini tetap sama.
+                override fun onCreateWindow(
+                    view: WebView, isDialog: Boolean,
+                    isUserGesture: Boolean, resultMsg: Message
+                ): Boolean {
+                    val transport = resultMsg.obj as
+                        WebView.WebViewTransport
+                    transport.webView = view
+                    resultMsg.sendToTarget()
+                    return true
+                }
+                override fun onCloseWindow(window: WebView) {
+                    if (window.canGoBack()) window.goBack()
+                }
                 override fun onProgressChanged(
                     view: WebView, newProgress: Int
                 ) {
