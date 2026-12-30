@@ -30,7 +30,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
@@ -41,6 +44,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -352,10 +357,51 @@ fun WebScreen(
     var switcherMenuExpanded by remember(active?.id) { mutableStateOf(false) }
     var overflowMenuExpanded by remember(active?.id) { mutableStateOf(false) }
     var showAddress by remember(active?.id) { mutableStateOf(false) }
+    val addressFocus = remember { FocusRequester() }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
-        // Header persis YouAi: bar gelap #1E2126, home bulat | pill akun
+        // Bar info halaman kayak Chrome (Bos 2026-12-31): keluar
+        // pas pencarian diklik, di atas kolom pencarian. Globe +
+        // judul + URL halaman aktif, kanan salin URL + pensil
+        // fokus edit kolom alamat.
+        if (showAddress) {
+            val pageUrl = webView?.url?.takeIf { it.isNotBlank() }
+                ?: address
+            val pageTitle = webView?.title?.takeIf { it.isNotBlank() }
+                ?: pageUrl
+            Row(
+                Modifier.fillMaxWidth().background(WebHeaderBg)
+                    .padding(start = 16.dp, end = 4.dp, top = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Filled.Language, "Halaman",
+                    tint = WebHeaderMuted, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(pageTitle, color = WebHeaderText,
+                        fontSize = 15.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(pageUrl, color = WebHeaderMuted, fontSize = 12.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = {
+                    val cm = ctx.getSystemService(
+                        Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(
+                        ClipData.newPlainText("URL", pageUrl))
+                }, modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Filled.ContentCopy, "Salin URL",
+                        tint = accent, modifier = Modifier.size(22.dp))
+                }
+                IconButton(onClick = { addressFocus.requestFocus() },
+                    modifier = Modifier.size(44.dp)) {
+                    Icon(Icons.Filled.Edit, "Edit alamat",
+                        tint = accent, modifier = Modifier.size(22.dp))
+                }
+            }
+        }
+        // Header persis YouAi: home bulat | pill akun
         // (avatar, nama, chevron) | cari, refresh, menu titik-tiga.
         // Ketuk pill akun membuka daftar akun 2 kolom kayak daftar
         // akun email (Bos 2026-12-31), bukan dropdown manjang.
@@ -429,7 +475,7 @@ fun WebScreen(
                 BasicTextField(
                     address, { address = it },
                     Modifier.weight(1f).padding(start = 8.dp)
-                        .height(44.dp)
+                        .height(44.dp).focusRequester(addressFocus)
                         .clip(FieldShape)
                         .background(WebHeaderSurface)
                         .border(1.dp, WebHeaderBorder, FieldShape)
