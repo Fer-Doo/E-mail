@@ -22,6 +22,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -346,9 +348,12 @@ fun WebScreen(
     var overflowMenuExpanded by remember(active?.id) { mutableStateOf(false) }
     var showAddress by remember(active?.id) { mutableStateOf(false) }
 
+    Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
         // Header persis YouAi: bar gelap #1E2126, home bulat | pill akun
-        // (avatar, nama, chevron dropdown) | cari, refresh, menu titik-tiga.
+        // (avatar, nama, chevron) | cari, refresh, menu titik-tiga.
+        // Ketuk pill akun membuka daftar akun 2 kolom kayak daftar
+        // akun email (Bos 2026-12-31), bukan dropdown manjang.
         Row(
             Modifier.fillMaxWidth().background(WebHeaderBg)
                 .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -371,7 +376,9 @@ fun WebScreen(
                     shape = RoundedCornerShape(16.dp),
                     color = WebHeaderSurface,
                     border = BorderStroke(1.dp, WebHeaderBorder),
-                    modifier = Modifier.clickable { switcherMenuExpanded = true }
+                    modifier = Modifier.clickable {
+                        switcherMenuExpanded = !switcherMenuExpanded
+                    }
                 ) {
                     Row(
                         Modifier.height(44.dp).padding(start = 6.dp, end = 10.dp),
@@ -387,30 +394,6 @@ fun WebScreen(
                         Spacer(Modifier.width(4.dp))
                         Icon(Icons.Filled.KeyboardArrowDown, "Pindah akun",
                             tint = WebHeaderMuted, modifier = Modifier.size(20.dp))
-                    }
-                }
-                DropdownMenu(
-                    expanded = switcherMenuExpanded,
-                    onDismissRequest = { switcherMenuExpanded = false },
-                    containerColor = WebHeaderMenu,
-                    modifier = Modifier.border(1.dp, WebHeaderBorder,
-                        RoundedCornerShape(16.dp))
-                ) {
-                    accounts.forEach { acc ->
-                        val isCurrent = acc.id == active?.id
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    if (isCurrent) "${acc.name} (Aktif)"
-                                    else acc.name,
-                                    color = if (isCurrent) accent
-                                    else WebHeaderText)
-                            },
-                            leadingIcon = { WebAccountAvatar(acc.name, 28.dp) },
-                            onClick = {
-                                switcherMenuExpanded = false
-                                if (!isCurrent) onPickAccount(acc)
-                            })
                     }
                 }
             }
@@ -564,5 +547,70 @@ fun WebScreen(
             }
             }
         }
+    }
+    // Daftar akun 2 kolom persis daftar akun email di MainActivity
+    // (panel 240dp, tinggi maks 240dp sisanya scroll, strip penutup,
+    // pil aksen pas nama akun aktif, nama doang). Dropdown manjang
+    // full layar dibuang atas perintah Bos 2026-12-31.
+    if (switcherMenuExpanded) {
+        Box(
+            Modifier.align(Alignment.TopStart)
+                .padding(start = 10.dp, top = 64.dp)
+                .width(240.dp)
+                .clip(FieldShape).background(Panel).padding(8.dp)
+        ) {
+            Column(Modifier.heightIn(max = 240.dp)
+                .verticalScroll(rememberScrollState())) {
+                Box(
+                    Modifier.fillMaxWidth().height(20.dp)
+                        .clickable { switcherMenuExpanded = false },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        Modifier.width(34.dp).height(4.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .background(Color(0xFF4A4270))
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                accounts.chunked(2).forEach { row ->
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        row.forEach { acc ->
+                            val on = acc.id == active?.id
+                            Column(
+                                Modifier.weight(1f).clickable {
+                                    switcherMenuExpanded = false
+                                    if (!on) onPickAccount(acc)
+                                }
+                            ) {
+                                Box(
+                                    Modifier.clip(RoundedCornerShape(99.dp))
+                                        .background(
+                                            if (on) accent
+                                            else Color.Transparent)
+                                        .padding(horizontal = 4.dp,
+                                            vertical = 4.dp)
+                                ) {
+                                    Text(acc.name,
+                                        fontSize = 13.sp, lineHeight = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (on) Bg else Txt,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                        repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+                if (accounts.isEmpty())
+                    Text("Belum ada akun", color = Muted, fontSize = 12.sp)
+            }
+        }
+    }
     }
 }
