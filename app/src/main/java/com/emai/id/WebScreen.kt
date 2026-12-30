@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -40,7 +41,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -359,18 +362,24 @@ fun WebScreen(
                 .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                onClick = onBack, shape = CircleShape,
-                color = WebHeaderSurface,
-                border = BorderStroke(1.dp, WebHeaderBorder),
-                modifier = Modifier.size(44.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Home, "Kembali",
-                        tint = WebHeaderText, modifier = Modifier.size(22.dp))
+            // Home ikut hilang pas kolom pencarian muncul, biar
+            // kolomnya lebih lebar (Bos 2026-12-31). Tutup kolom =
+            // home balik.
+            if (!showAddress) {
+                Surface(
+                    onClick = onBack, shape = CircleShape,
+                    color = WebHeaderSurface,
+                    border = BorderStroke(1.dp, WebHeaderBorder),
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Filled.Home, "Kembali",
+                            tint = WebHeaderText,
+                            modifier = Modifier.size(22.dp))
+                    }
                 }
+                Spacer(Modifier.width(8.dp))
             }
-            Spacer(Modifier.width(8.dp))
             Box {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
@@ -408,12 +417,23 @@ fun WebScreen(
             // Kolom alamat keluar di SAMPING ikon pencarian, sebaris
             // header, bukan di bawah header (Bos 2026-12-31).
             if (showAddress) {
-                OutlinedTextField(
+                // BasicTextField, bukan OutlinedTextField: yang itu
+                // tinggi bawaannya lebih dari 44dp, dipaksa 44dp teks
+                // alamatnya kepotong atas-bawah nggak kebaca
+                // (laporan Bos 2026-12-31). Kolom ini 44dp pas
+                // sebaris header, teks di tengah kebaca penuh.
+                BasicTextField(
                     address, { address = it },
-                    Modifier.weight(1f).padding(start = 8.dp).height(44.dp),
-                    placeholder = { Text("Alamat web", maxLines = 1) },
+                    Modifier.weight(1f).padding(start = 8.dp)
+                        .height(44.dp)
+                        .clip(FieldShape)
+                        .background(WebHeaderSurface)
+                        .border(1.dp, WebHeaderBorder, FieldShape)
+                        .padding(horizontal = 12.dp),
                     singleLine = true,
-                    shape = FieldShape, colors = fieldColors(),
+                    textStyle = TextStyle(color = WebHeaderText,
+                        fontSize = 14.sp),
+                    cursorBrush = SolidColor(accent),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Uri,
                         imeAction = ImeAction.Go),
@@ -422,7 +442,16 @@ fun WebScreen(
                         address = url
                         showAddress = false
                         webView?.loadUrl(url)
-                    }))
+                    }),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (address.isEmpty())
+                                Text("Alamat web", maxLines = 1,
+                                    color = WebHeaderMuted,
+                                    fontSize = 14.sp)
+                            inner()
+                        }
+                    })
             } else {
                 Spacer(Modifier.weight(1f))
             }
