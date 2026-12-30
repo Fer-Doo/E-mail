@@ -151,6 +151,18 @@ private fun removeBookmark(ctx: Context, url: String) {
         loadLinks(ctx, "bookmarks").filter { it.url != url })
 }
 
+// Edit bookmark judul/URL (Bos 2026-12-31: "sekalian tambah opsi
+// edit suatu saat pasti kepake lagi"): tekan lama judul di panel
+// keluar dialog Edit + Hapus, urutan daftar tetap.
+private fun updateBookmark(ctx: Context, oldUrl: String,
+                           title: String, url: String) {
+    if (!url.startsWith("http")) return
+    val entry = WebLink(title.takeIf { it.isNotBlank() } ?: url, url)
+    saveLinks(ctx, "bookmarks", loadLinks(ctx, "bookmarks")
+        .map { if (it.url == oldUrl) entry else it }
+        .distinctBy { it.url })
+}
+
 private fun normalizeUrl(raw: String): String {
     val t = raw.trim()
     if (t.isEmpty()) return "https://www.google.com"
@@ -439,8 +451,10 @@ fun WebScreen(
     var showAddress by remember(active?.id) { mutableStateOf(false) }
     val addressFocus = remember { FocusRequester() }
     var showBookmarks by remember(active?.id) { mutableStateOf(false) }
-    // Naik tiap bookmark dihapus biar panel langsung ke-refresh.
+    // Naik tiap bookmark dihapus/diedit biar panel langsung ke-refresh.
     var bookmarkEpoch by remember { mutableStateOf(0) }
+    // Bookmark yang lagi diedit (tekan lama judul di panel).
+    var editing by remember { mutableStateOf<WebLink?>(null) }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
@@ -806,11 +820,53 @@ fun WebScreen(
                 address = link.url
                 webView?.loadUrl(link.url)
             },
-            onLongPick = { link ->
-                removeBookmark(ctx, link.url)
-                bookmarkEpoch++
-            },
+            onLongPick = { link -> editing = link },
             onClose = { showBookmarks = false })
+    }
+    // Dialog edit bookmark: judul + URL bisa diubah, Hapus buat
+    // buang bookmark tes (Bos 2026-12-31).
+    editing?.let { link ->
+        var editTitle by remember(link.url) { mutableStateOf(link.title) }
+        var editUrl by remember(link.url) { mutableStateOf(link.url) }
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            containerColor = Panel,
+            title = { Text("Edit bookmark", color = Txt) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        editTitle, { editTitle = it },
+                        label = { Text("Judul") }, singleLine = true,
+                        modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        editUrl, { editUrl = it },
+                        label = { Text("URL") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    updateBookmark(ctx, link.url, editTitle.trim(),
+                        normalizeUrl(editUrl))
+                    bookmarkEpoch++
+                    editing = null
+                }) { Text("Simpan", color = accent) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        removeBookmark(ctx, link.url)
+                        bookmarkEpoch++
+                        editing = null
+                    }) { Text("Hapus", color = Color(0xFFFF8A80)) }
+                    TextButton(onClick = { editing = null }) {
+                        Text("Batal", color = Muted)
+                    }
+                }
+            })
     }
     }
 }
