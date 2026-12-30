@@ -6,6 +6,10 @@ import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebSettings
 import androidx.activity.compose.BackHandler
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -106,7 +110,167 @@ private fun normalizeUrl(raw: String): String {
         java.net.URLEncoder.encode(t, "UTF-8")
 }
 
-@SuppressLint("SetJavaScriptEnabled")
+
+/**
+ * Cache WebView per akun, persis cara YouAi (MuseWebViewManager):
+ * WebView akun dibuat SEKALI lalu disimpan dan dipakai lagi tiap
+ * akun itu dibuka — tidak dibuat baru dan tidak di-destroy saat
+ * pindah akun/tutup halaman. EmAil v0.1.67-0.1.69 bikin WebView
+ * baru + destroy yang lama tiap pindah akun, hasilnya blank hitam
+ * di HP Bos (laporan 2026-12-30); YouAi dengan cara cache ini jalan.
+ */
+private object EmaiWebViews {
+    private val cache = LinkedHashMap<String, WebView>()
+    private val progressCallbacks = mutableMapOf<String, (Int) -> Unit>()
+    private val pageCallbacks = mutableMapOf<String, (String) -> Unit>()
+    private val rendererCallbacks = mutableMapOf<String, () -> Unit>()
+    private val lastProgress = mutableMapOf<String, Int>()
+
+    @SuppressLint("SetJavaScriptEnabled")
+    fun getOrCreate(
+        ctx: Context,
+        acc: Account,
+        multiProfile: Boolean,
+        onProgress: (Int) -> Unit,
+        onPageFinished: (String) -> Unit,
+        onRendererGone: () -> Unit,
+    ): WebView {
+        progressCallbacks[acc.id] = onProgress
+        pageCallbacks[acc.id] = onPageFinished
+        rendererCallbacks[acc.id] = onRendererGone
+
+        cache[acc.id]?.let { existing ->
+            (existing.parent as? ViewGroup)?.removeView(existing)
+            existing.post {
+                existing.resumeTimers()
+                existing.onResume()
+                existing.requestLayout()
+                existing.invalidate()
+                if (existing.url.isNullOrBlank() ||
+                    existing.url == "about:blank")
+                    existing.loadUrl(lastUrl(ctx, acc.id))
+            }
+            return existing
+        }
+
+        // Profil dibuat SEBELUM WebView-nya, kayak YouAi.
+        if (multiProfile) {
+            ProfileStore.getInstance().getOrCreateProfile(acc.id)
+        }
+
+        val webView = WebView(ctx).apply {
+            // Profil dipasang pertama, sebelum settings/navigasi.
+            if (multiProfile) {
+                val profile = ProfileStore.getInstance()
+                    .getOrCreateProfile(acc.id)
+                WebViewCompat.setProfile(this, acc.id)
+                profile.cookieManager.setAcceptCookie(true)
+                profile.cookieManager
+                    .setAcceptThirdPartyCookies(this, true)
+            } else {
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance()
+                    .setAcceptThirdPartyCookies(this, true)
+            }
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT)
+            setBackgroundColor(0xFF060A07.toInt())
+            isVerticalScrollBarEnabled = true
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+            addOnAttachStateChangeListener(
+                object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) {
+                        (v as? WebView)?.let { nudgePaint(it) }
+                    }
+                    override fun onViewDetachedFromWindow(v: View) {
+                        (v as? WebView)?.onPause()
+                    }
+                })
+            settings.apply {
+                // Buang penanda "; wv" biar login Google di WebView
+                // tidak langsung ditolak.
+                userAgentString = userAgentString.replace("; wv", "")
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                cacheMode = WebSettings.LOAD_DEFAULT
+                allowFileAccess = true
+                allowContentAccess = true
+                mediaPlaybackRequiresUserGesture = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                setSupportZoom(true)
+                builtInZoomControls = true
+                displayZoomControls = false
+                safeBrowsingEnabled = false
+                setGeolocationEnabled(false)
+                offscreenPreRaster = false
+            }
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String) {
+                    super.onPageFinished(view, url)
+                    pageCallbacks[acc.id]?.invoke(url)
+                }
+                override fun onRenderProcessGone(
+                    view: WebView, detail: RenderProcessGoneDetail
+                ): Boolean {
+                    destroy(acc.id)
+                    rendererCallbacks[acc.id]?.invoke()
+                    return true
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(
+                    view: WebView, newProgress: Int
+                ) {
+                    // Throttle kayak YouAi: callback tiap 1% bikin
+                    // recompose terus.
+                    val last = lastProgress[acc.id] ?: -1
+                    if (newProgress == 0 || newProgress == 100 ||
+                        kotlin.math.abs(newProgress - last) >= 5) {
+                        lastProgress[acc.id] = newProgress
+                        progressCallbacks[acc.id]?.invoke(newProgress)
+                    }
+                }
+            }
+        }
+        cache[acc.id] = webView
+        return webView
+    }
+
+    private fun nudgePaint(webView: WebView) {
+        webView.resumeTimers()
+        webView.onResume()
+        webView.post {
+            webView.requestLayout()
+            webView.invalidate()
+            webView.evaluateJavascript(
+                "(function(){try{requestAnimationFrame(function(){" +
+                    "if(document.documentElement){" +
+                    "document.documentElement.style.opacity='0.999';" +
+                    "requestAnimationFrame(function(){" +
+                    "document.documentElement.style.opacity='';});}})})()",
+                null)
+        }
+    }
+
+    fun destroy(id: String) {
+        progressCallbacks.remove(id)
+        pageCallbacks.remove(id)
+        rendererCallbacks.remove(id)
+        val webView = cache.remove(id) ?: return
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.stopLoading()
+        webView.loadUrl("about:blank")
+        webView.clearHistory()
+        webView.removeAllViews()
+        webView.destroy()
+    }
+}
+
 @Composable
 fun WebScreen(
     accounts: List<Account>,
@@ -127,7 +291,6 @@ fun WebScreen(
     // Naik kalau renderer WebView mati (layar hitam blank) supaya
     // AndroidView dibuat ulang dan load lagi, kayak renderEpoch YouAi.
     var epoch by remember(active?.id) { mutableStateOf(0) }
-    var lastLoadAttempt by remember(active?.id, epoch) { mutableStateOf(0L) }
 
     BackHandler {
         val w = webView
@@ -212,16 +375,7 @@ fun WebScreen(
                 Icon(Icons.Filled.Search, "Cari / alamat web",
                     tint = accent, modifier = Modifier.size(24.dp))
             }
-            IconButton(onClick = {
-                val w = webView
-                val acc = active
-                // Blank/about:blank tidak bisa di-reload, load alamat
-                // terakhir akun ini (atau Google) dari awal.
-                if (w != null && acc != null &&
-                    (w.url.isNullOrBlank() || w.url == "about:blank"))
-                    w.loadUrl(lastUrl(ctx, acc.id))
-                else w?.reload()
-            },
+            IconButton(onClick = { webView?.reload() },
                 modifier = Modifier.size(44.dp)) {
                 Icon(Icons.Filled.Refresh, "Muat ulang halaman",
                     tint = WebHeaderText, modifier = Modifier.size(24.dp))
@@ -320,106 +474,46 @@ fun WebScreen(
                 AndroidView(
                     modifier = Modifier.fillMaxSize(),
                     factory = { c ->
-                        WebView(c).apply {
-                            if (multiProfile) {
-                                val profile = ProfileStore.getInstance()
-                                    .getOrCreateProfile(active.id)
-                                WebViewCompat.setProfile(this, active.id)
-                                profile.cookieManager.setAcceptCookie(true)
-                                profile.cookieManager
-                                    .setAcceptThirdPartyCookies(this, true)
-                            } else {
-                                CookieManager.getInstance().setAcceptCookie(true)
-                                CookieManager.getInstance()
-                                    .setAcceptThirdPartyCookies(this, true)
-                            }
-                            // Buang penanda "; wv" biar login Google di
-                            // WebView tidak langsung ditolak.
-                            settings.userAgentString =
-                                settings.userAgentString.replace("; wv", "")
-                            settings.javaScriptEnabled = true
-                            settings.domStorageEnabled = true
-                            settings.loadWithOverviewMode = true
-                            settings.useWideViewPort = true
-                            settings.setSupportZoom(true)
-                            settings.builtInZoomControls = true
-                            settings.displayZoomControls = false
-                            webViewClient = object : WebViewClient() {
-                                // Renderer mati = layar hitam blank. Buat
-                                // ulang WebView (epoch naik), jangan diam.
-                                override fun onRenderProcessGone(
-                                    view: WebView,
-                                    detail: android.webkit.RenderProcessGoneDetail
-                                ): Boolean {
-                                    epoch++
-                                    return true
-                                }
-                                // Load gagal di frame utama jangan blank:
-                                // sekali fallback ke Google.
-                                override fun onReceivedError(
-                                    view: WebView,
-                                    request: android.webkit.WebResourceRequest,
-                                    error: android.webkit.WebResourceError
-                                ) {
-                                    if (request.isForMainFrame &&
-                                        request.url.toString() !=
-                                        "https://www.google.com")
-                                        view.loadUrl("https://www.google.com")
-                                }
-                                override fun onPageFinished(
-                                    view: WebView, url: String
-                                ) {
-                                    address = url
-                                    saveUrl(ctx, active.id, url)
-                                    if (multiProfile) runCatching {
-                                        ProfileStore.getInstance()
-                                            .getProfile(active.id)
-                                            ?.cookieManager?.flush()
-                                    } else CookieManager.getInstance().flush()
-                                }
-                            }
-                            webChromeClient = object : WebChromeClient() {
-                                override fun onProgressChanged(
-                                    view: WebView, newProgress: Int
-                                ) { progress = newProgress }
-                            }
+                        EmaiWebViews.getOrCreate(
+                            c, active, multiProfile,
+                            onProgress = { progress = it },
+                            onPageFinished = { url ->
+                                address = url
+                                saveUrl(ctx, active.id, url)
+                                if (multiProfile) runCatching {
+                                    ProfileStore.getInstance()
+                                        .getProfile(active.id)
+                                        ?.cookieManager?.flush()
+                                } else CookieManager.getInstance().flush()
+                            },
+                            onRendererGone = { epoch++ },
+                        ).apply {
+                            if (url.isNullOrBlank() ||
+                                url == "about:blank")
+                                loadUrl(lastUrl(ctx, active.id))
                             webView = this
-                            lastLoadAttempt = System.currentTimeMillis()
-                            loadUrl(lastUrl(ctx, active.id))
                         }
                     },
                     update = { w ->
                         webView = w
-                        // Jaga-jaga blank: belum ada halaman sama sekali
-                        // = load alamat terakhir akun ini / Google.
-                        // Jeda 3 detik biar tidak restart load yang
-                        // lagi jalan (url masih about:blank sblm commit).
-                        val now = System.currentTimeMillis()
-                        if ((w.url.isNullOrBlank() || w.url == "about:blank") &&
-                            now - lastLoadAttempt > 3000) {
-                            lastLoadAttempt = now
-                            w.loadUrl(lastUrl(ctx, active.id))
-                        }
                         w.resumeTimers()
                         w.onResume()
                     },
                     onRelease = { w ->
                         // Sesi Google akun ini disimpan sebelum pindah/
-                        // tutup, biar balik ke akun ini tidak login ulang.
-                        saveUrl(ctx, active.id, w.url ?: lastUrl(ctx, active.id))
+                        // tutup, biar balik tidak login ulang. WebView
+                        // TIDAK di-destroy: disimpan di cache per akun
+                        // kayak YouAi, dipakai lagi saat akun dibuka.
+                        saveUrl(ctx, active.id,
+                            w.url ?: lastUrl(ctx, active.id))
                         if (multiProfile) runCatching {
-                            ProfileStore.getInstance().getProfile(active.id)
+                            ProfileStore.getInstance()
+                                .getProfile(active.id)
                                 ?.cookieManager?.flush()
                         } else CookieManager.getInstance().flush()
                         if (webView == w) webView = null
                         w.onPause()
-                        w.stopLoading()
-                        (w.parent as? android.view.ViewGroup)?.removeView(w)
-                        // Jangan destroy() langsung saat pindah akun:
-                        // renderer bersama bisa ikut mati dan WebView
-                        // akun baru jadi hitam blank (laporan Bos
-                        // 2026-12-30, YouAi juga tidak destroy di sini).
-                        w.postDelayed({ runCatching { w.destroy() } }, 1000)
+                        (w.parent as? ViewGroup)?.removeView(w)
                     }
                 )
             }
