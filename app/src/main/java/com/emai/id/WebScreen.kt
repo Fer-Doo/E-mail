@@ -397,7 +397,27 @@ fun WebScreen(
                     }
                 }
             }
-            Spacer(Modifier.weight(1f))
+            // Kolom alamat keluar di SAMPING ikon pencarian, sebaris
+            // header, bukan di bawah header (Bos 2026-12-31).
+            if (showAddress) {
+                OutlinedTextField(
+                    address, { address = it },
+                    Modifier.weight(1f).padding(start = 8.dp).height(44.dp),
+                    placeholder = { Text("Alamat web", maxLines = 1) },
+                    singleLine = true,
+                    shape = FieldShape, colors = fieldColors(),
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Uri,
+                        imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = {
+                        val url = normalizeUrl(address)
+                        address = url
+                        showAddress = false
+                        webView?.loadUrl(url)
+                    }))
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
             IconButton(onClick = { showAddress = !showAddress },
                 modifier = Modifier.size(44.dp)) {
                 Icon(Icons.Filled.Search, "Cari / alamat web",
@@ -464,24 +484,6 @@ fun WebScreen(
                     "sesi web antar akun bisa tercampur.",
                 color = Color(0xFFFF8A80), fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-        }
-        // Kolom alamat muncul dari ikon cari, kayak header YouAi yang
-        // tidak punya kolom alamat tetap.
-        if (showAddress) {
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                address, { address = it },
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                placeholder = { Text("Alamat web") }, singleLine = true,
-                shape = FieldShape, colors = fieldColors(),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = {
-                    val url = normalizeUrl(address)
-                    address = url
-                    showAddress = false
-                    webView?.loadUrl(url)
-                }))
         }
         if (progress in 1..99) {
             LinearProgressIndicator(
