@@ -66,14 +66,16 @@ import androidx.webkit.WebViewFeature
  * cookie jadi global — itu ditampilkan apa adanya di layar, bukan
  * diklaim terpisah.
  */
-// Warna header persis YouAi ui/WebViewScreen.kt (Bos 2026-12-30:
-// samain UI WebView EmAil kayak YouAi, ambil dari kode aslinya).
-private val WebHeaderBg = Color(0xFF1E2126)
-private val WebHeaderSurface = Color(0xFF26292E)
-private val WebHeaderBorder = Color(0xFF2E3238)
-private val WebHeaderText = Color(0xFFF7F7F5)
-private val WebHeaderMuted = Color(0xFF8A948D)
-private val WebHeaderMenu = Color(0xFF141816)
+// Warna header disamakan ke panel daftar akun email (ungu gelap
+// Panel/Cell/Txt/Muted EmAil, ikut dynamic), bukan panel ke header
+// (Bos 2026-12-31: "warna header samain ajh biar enak di lihatnya",
+// "kebalik coy"). Bentuk header tetap kayak YouAi.
+private val WebHeaderBg: Color get() = Panel
+private val WebHeaderSurface: Color get() = Cell
+private val WebHeaderBorder: Color get() = Muted.copy(alpha = 0.35f)
+private val WebHeaderText: Color get() = Txt
+private val WebHeaderMuted: Color get() = Muted
+private val WebHeaderMenu: Color get() = Panel
 
 @Composable
 private fun WebAccountAvatar(name: String, size: androidx.compose.ui.unit.Dp) {
