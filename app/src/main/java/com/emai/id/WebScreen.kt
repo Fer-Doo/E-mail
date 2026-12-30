@@ -116,6 +116,43 @@ private fun saveUrl(ctx: Context, accId: String, url: String) {
         .putString("url|$accId", url).apply()
 }
 
+// Bookmark + riwayat WebView (Bos 2026-12-31, biar nggak
+// bolak-balik copy-paste): judul+URL teks saja biar nggak bengkak.
+// Bookmark satu daftar buat semua akun (ketuk = buka di WebView
+// akun aktif, sesi tetap), riwayat per akun dibatasi 5 terakhir.
+private data class WebLink(val title: String, val url: String)
+
+private fun loadLinks(ctx: Context, key: String): List<WebLink> =
+    webPrefs(ctx).getString(key, null)?.lines()
+        ?.mapNotNull { line ->
+            val parts = line.split("\t", limit = 2)
+            if (parts.size == 2 && parts[1].startsWith("http"))
+                WebLink(parts[0], parts[1]) else null
+        } ?: emptyList()
+
+private fun saveLinks(ctx: Context, key: String, links: List<WebLink>) {
+    webPrefs(ctx).edit().putString(key, links.joinToString("\n") {
+        it.title.replace("\t", " ").replace("\n", " ") + "\t" + it.url
+    }).apply()
+}
+
+private fun recordHistory(
+    ctx: Context, accId: String, title: String?, url: String
+) {
+    if (!url.startsWith("http")) return
+    val key = "history|$accId"
+    val rest = loadLinks(ctx, key).filter { it.url != url }
+    val entry = WebLink(title?.takeIf { it.isNotBlank() } ?: url, url)
+    saveLinks(ctx, key, (listOf(entry) + rest).take(5))
+}
+
+private fun addBookmark(ctx: Context, title: String?, url: String) {
+    if (!url.startsWith("http")) return
+    val rest = loadLinks(ctx, "bookmarks").filter { it.url != url }
+    val entry = WebLink(title?.takeIf { it.isNotBlank() } ?: url, url)
+    saveLinks(ctx, "bookmarks", listOf(entry) + rest)
+}
+
 private fun normalizeUrl(raw: String): String {
     val t = raw.trim()
     if (t.isEmpty()) return "https://www.google.com"
@@ -137,7 +174,7 @@ private fun normalizeUrl(raw: String): String {
 private object EmaiWebViews {
     private val cache = LinkedHashMap<String, WebView>()
     private val progressCallbacks = mutableMapOf<String, (Int) -> Unit>()
-    private val pageCallbacks = mutableMapOf<String, (String) -> Unit>()
+    private val pageCallbacks = mutableMapOf<String, (String, String?) -> Unit>()
     private val rendererCallbacks = mutableMapOf<String, () -> Unit>()
     private val lastProgress = mutableMapOf<String, Int>()
 
@@ -147,7 +184,7 @@ private object EmaiWebViews {
         acc: Account,
         multiProfile: Boolean,
         onProgress: (Int) -> Unit,
-        onPageFinished: (String) -> Unit,
+        onPageFinished: (String, String?) -> Unit,
         onRendererGone: () -> Unit,
     ): WebView {
         progressCallbacks[acc.id] = onProgress
@@ -254,7 +291,7 @@ private object EmaiWebViews {
                 }
                 override fun onPageFinished(view: WebView, url: String) {
                     super.onPageFinished(view, url)
-                    pageCallbacks[acc.id]?.invoke(url)
+                    pageCallbacks[acc.id]?.invoke(url, view.title)
                 }
                 override fun onRenderProcessGone(
                     view: WebView, detail: RenderProcessGoneDetail
@@ -329,6 +366,51 @@ private object EmaiWebViews {
     }
 }
 
+// Panel bookmark/riwayat: judul+URL, ketuk langsung buka di
+// WebView yang sama, klik di luar nutup sendiri (Bos 2026-12-31).
+@Composable
+private fun BoxScope.WebLinkPanel(
+    title: String,
+    links: List<WebLink>,
+    emptyText: String,
+    onPick: (WebLink) -> Unit,
+    onClose: () -> Unit,
+) {
+    Box(
+        Modifier.fillMaxSize().clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null
+        ) { onClose() }
+    )
+    Box(
+        Modifier.align(Alignment.TopEnd)
+            .padding(end = 10.dp, top = 64.dp)
+            .width(280.dp)
+            .clip(FieldShape).background(Panel).padding(12.dp)
+    ) {
+        Column(Modifier.heightIn(max = 320.dp)
+            .verticalScroll(rememberScrollState())) {
+            Text(title, color = Txt, fontSize = 14.sp,
+                fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            if (links.isEmpty())
+                Text(emptyText, color = Muted, fontSize = 12.sp)
+            links.forEach { link ->
+                Column(
+                    Modifier.fillMaxWidth().clickable { onPick(link) }
+                        .padding(vertical = 6.dp)
+                ) {
+                    Text(link.title, color = Txt, fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis)
+                    Text(link.url, color = Muted, fontSize = 11.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun WebScreen(
     accounts: List<Account>,
@@ -359,6 +441,8 @@ fun WebScreen(
     var overflowMenuExpanded by remember(active?.id) { mutableStateOf(false) }
     var showAddress by remember(active?.id) { mutableStateOf(false) }
     val addressFocus = remember { FocusRequester() }
+    var showBookmarks by remember(active?.id) { mutableStateOf(false) }
+    var showHistory by remember(active?.id) { mutableStateOf(false) }
 
     Box(Modifier.fillMaxSize()) {
     Column(Modifier.fillMaxSize()) {
@@ -540,6 +624,26 @@ fun WebScreen(
                             switcherMenuExpanded = true
                         })
                     DropdownMenuItem(
+                        text = { Text("Bookmark", color = WebHeaderText) },
+                        onClick = {
+                            overflowMenuExpanded = false
+                            showBookmarks = true
+                        })
+                    DropdownMenuItem(
+                        text = { Text("Simpan bookmark", color = WebHeaderText) },
+                        onClick = {
+                            overflowMenuExpanded = false
+                            webView?.url?.let { url ->
+                                addBookmark(ctx, webView?.title, url)
+                            }
+                        })
+                    DropdownMenuItem(
+                        text = { Text("Riwayat", color = WebHeaderText) },
+                        onClick = {
+                            overflowMenuExpanded = false
+                            showHistory = true
+                        })
+                    DropdownMenuItem(
                         text = { Text("Buka di browser", color = WebHeaderText) },
                         onClick = {
                             overflowMenuExpanded = false
@@ -599,9 +703,10 @@ fun WebScreen(
                         EmaiWebViews.getOrCreate(
                             c, active, multiProfile,
                             onProgress = { progress = it },
-                            onPageFinished = { url ->
+                            onPageFinished = { url, title ->
                                 address = url
                                 saveUrl(ctx, active.id, url)
+                                recordHistory(ctx, active.id, title, url)
                                 if (multiProfile) runCatching {
                                     ProfileStore.getInstance()
                                         .getProfile(active.id)
@@ -713,6 +818,31 @@ fun WebScreen(
                     Text("Belum ada akun", color = Muted, fontSize = 12.sp)
             }
         }
+    }
+    if (showBookmarks) {
+        WebLinkPanel(
+            title = "Bookmark",
+            links = loadLinks(ctx, "bookmarks"),
+            emptyText = "Belum ada bookmark. Simpan dari menu titik tiga.",
+            onPick = { link ->
+                showBookmarks = false
+                address = link.url
+                webView?.loadUrl(link.url)
+            },
+            onClose = { showBookmarks = false })
+    }
+    if (showHistory) {
+        WebLinkPanel(
+            title = "Riwayat",
+            links = active?.let { loadLinks(ctx, "history|${it.id}") }
+                ?: emptyList(),
+            emptyText = "Belum ada riwayat akun ini.",
+            onPick = { link ->
+                showHistory = false
+                address = link.url
+                webView?.loadUrl(link.url)
+            },
+            onClose = { showHistory = false })
     }
     }
 }
